@@ -267,6 +267,34 @@ impl DynamicNotch {
 }
 
 #[inline]
+pub fn peaking_coeffs(hz: f64, q: f64, db: f64, sr: f64) -> Option<[f64; 5]> {
+    if !(hz > 40.0 && hz < sr * 0.48 && db.abs() > 0.01) {
+        return None;
+    }
+    let cap_a = 10.0_f64.powf(db / 40.0);
+    let w0 = 2.0 * PI * hz / sr;
+    let alpha = w0.sin() / (2.0 * q.max(0.5));
+    let c = -2.0 * w0.cos();
+    let a0 = 1.0 + alpha / cap_a;
+    Some([
+        (1.0 + alpha * cap_a) / a0,
+        c / a0,
+        (1.0 - alpha * cap_a) / a0,
+        c / a0,
+        (1.0 - alpha / cap_a) / a0,
+    ])
+}
+
+#[inline]
+pub fn biquad_mag2(c: &[f64; 5], cw: f64, sw: f64, c2: f64, s2: f64) -> f64 {
+    let nr = c[0] + c[1] * cw + c[2] * c2;
+    let ni = -(c[1] * sw + c[2] * s2);
+    let dr = 1.0 + c[3] * cw + c[4] * c2;
+    let di = -(c[3] * sw + c[4] * s2);
+    (nr * nr + ni * ni) / (dr * dr + di * di + 1e-18)
+}
+
+#[inline]
 pub fn hpc_coeffs(f6: f64, sr: f64) -> [f64; 5] {
     let f6_eff = if f6 > 0.0 { f6 } else { 5200.0 };
     let fc = (2850.0 * (f6_eff / 5200.0)).clamp(2500.0, 3450.0);

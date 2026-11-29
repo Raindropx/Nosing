@@ -22,6 +22,7 @@
   var HOP = HD ? 96 : 32;         // 控制帧始终为 2ms
   var SOURCE_TOP = HD ? 20000 : 7600, SOURCE_FADE = HD ? 1000 : 400;
   var NHARM = 16;                 // 倍频振幅阶数
+  var TAIL_DB_OCT = -12;          // 超出 16 阶后的续接斜率（dB/oct，按 log2(k) 计）
   var harmonicOctaves = new Float64Array(513);
   for (var harmonic = 1; harmonic <= 512; harmonic++) harmonicOctaves[harmonic] = Math.log(harmonic) / Math.LN2;
   NSG.SR = SR;
@@ -219,6 +220,170 @@
     ];
   }
 
+  function peakingCoeffs(hz, q, db, sr) {
+    if (!(hz > 40 && hz < sr * 0.48 && Math.abs(db) > 0.01)) return null;
+    var A = Math.pow(10, db / 40), w0 = 2 * Math.PI * hz / sr;
+    var alpha = Math.sin(w0) / (2 * Math.max(0.5, q)), c = -2 * Math.cos(w0);
+    var a0 = 1 + alpha / A;
+    return [
+      (1 + alpha * A) / a0,
+      c / a0,
+      (1 - alpha * A) / a0,
+      c / a0,
+      (1 - alpha / A) / a0
+    ];
+  }
+
+  function biquadMag2(c, cw, sw, c2, s2) {
+    var nr = c[0] + c[1] * cw + c[2] * c2, ni = -(c[1] * sw + c[2] * s2);
+    var dr = 1 + c[3] * cw + c[4] * c2, di = -(c[3] * sw + c[4] * s2);
+    return (nr * nr + ni * ni) / (dr * dr + di * di + 1e-18);
+  }
+
+  function fidelityOf(timbre) {
+    return timbre && typeof timbre.fidelity === 'number' && isFinite(timbre.fidelity)
+      ? Math.max(0, Math.min(1, timbre.fidelity)) : 0;
+  }
+
+  function hasVocalEqOf(timbre) {
+    return !!(timbre && Array.isArray(timbre.vocalEq) && timbre.vocalEq.length === 64);
+  }
+
+  function baseRdOf(timbre) {
+    if (timbre && typeof timbre.baseRd === 'number' && isFinite(timbre.baseRd)) {
+      return Math.max(0.45, Math.min(2.40, timbre.baseRd));
+    }
+    return Math.max(0.75, Math.min(1.45,
+      1.05 + 1.8 * (((timbre && timbre.breath) || 0) - 0.035) - 0.25 * ((timbre && timbre.glottal) || 0) - 0.015 * ((timbre && timbre.tiltDb) || 0)));
+  }
+
+  function fgainOf(timbre) {
+    if (!timbre || !Array.isArray(timbre.formantGainDb) || timbre.formantGainDb.length < 4) return null;
+    var g0 = Math.max(-9, Math.min(9, +timbre.formantGainDb[0] || 0));
+    var g1 = Math.max(-9, Math.min(9, +timbre.formantGainDb[1] || 0));
+    var g2 = Math.max(-9, Math.min(9, +timbre.formantGainDb[2] || 0));
+    var g3 = Math.max(-9, Math.min(9, +timbre.formantGainDb[3] || 0));
+    if (Math.abs(g0) <= 0.01 && Math.abs(g1) <= 0.01 && Math.abs(g2) <= 0.01 && Math.abs(g3) <= 0.01) return null;
+    return [g0, g1, g2, g3];
+  }
+
+  function hfCohOf(timbre) {
+    if (!timbre || !Array.isArray(timbre.hfCoherence) || timbre.hfCoherence.length < 16) return null;
+    var out = new Float64Array(16);
+    for (var i = 0; i < 16; i++) {
+      var v = +timbre.hfCoherence[i];
+      out[i] = isFinite(v) ? Math.max(0.02, Math.min(1, v)) : 1;
+    }
+    return out;
+  }
+
+  function hfCohAt(hfCoh, hz) {
+    if (!hfCoh) return 1;
+    var c0 = Math.max(0.02, Math.min(1, hfCoh[0]));
+    if (hz <= 500) return 1;
+    if (hz < 1000) {
+      var u = (hz - 500) / 500;
+      return 1 + (c0 - 1) * (u * u * (3 - 2 * u));
+    }
+    if (hz >= 18000) return Math.max(0.02, Math.min(1, hfCoh[15]));
+    var x = Math.log(hz / 1000) / Math.log(18) * 15;
+    var i = Math.min(14, x | 0);
+    return Math.max(0.02, Math.min(1, hfCoh[i] + (hfCoh[i + 1] - hfCoh[i]) * (x - i)));
+  }
+
+  function noiseEqDbAt(neq, hz) {
+    if (!neq || neq.length < 32) return 0;
+    if (hz <= 100) return neq[0];
+    if (hz >= 18000) return neq[31];
+    var x = Math.log(hz / 100) / Math.log(180) * 31;
+    var i = Math.min(30, x | 0);
+    return neq[i] + (neq[i + 1] - neq[i]) * (x - i);
+  }
+
+  function noiseProfileOf(timbre) {
+    if (!timbre || !Array.isArray(timbre.noiseEq) || timbre.noiseEq.length < 32) {
+      return { hasNoiseEq: false, eq: null, lowGain: 1, midGain: 1 };
+    }
+    var raw = timbre.noiseEq, norm = new Float64Array(32);
+    var refSum = 0, refN = 0;
+    for (var i = 0; i < 32; i++) {
+      var hz = 100 * Math.pow(180, i / 31);
+      var v = isFinite(+raw[i]) ? Math.max(-36, Math.min(24, +raw[i])) : 0;
+      norm[i] = v;
+      if (hz >= 1000 && hz <= 4000) { refSum += v; refN++; }
+    }
+    var refMean = refN > 0 ? refSum / refN : 0;
+    var lowSum = 0, lowN = 0, midSum = 0, midN = 0;
+    for (var j = 0; j < 32; j++) {
+      norm[j] -= refMean;
+      var hj = 100 * Math.pow(180, j / 31);
+      if (hj >= 250 && hj <= 1100) { lowSum += norm[j]; lowN++; }
+      if (hj >= 1500 && hj <= 4500) { midSum += norm[j]; midN++; }
+    }
+    var lowDb = lowN > 0 ? lowSum / lowN : 0;
+    var midDb = midN > 0 ? midSum / midN : 0;
+    return {
+      hasNoiseEq: true,
+      eq: norm,
+      lowGain: Math.max(0.25, Math.min(3.2, Math.pow(10, lowDb / 20))),
+      midGain: Math.max(0.25, Math.min(3.2, Math.pow(10, midDb / 20)))
+    };
+  }
+
+  function voiceFilterOf(timbre, unifiedWideband) {
+    var rawGl = NSG.glottalOf(timbre);
+    var srcOnly = (rawGl || timbre.sourceEq) ? { gl: rawGl, eq: timbre.sourceEq || null } : null;
+    var amps = timbre.harm || NSG.defaultHarm();
+    var tailDb = timbre.harmTailDb !== undefined ? timbre.harmTailDb : TAIL_DB_OCT;
+    var s16 = amps.length >= 16 ? Math.max(-30, Math.min(6, (amps[15] - amps[11]) / Math.log2(16 / 12))) : tailDb;
+    var fid = fidelityOf(timbre);
+    var gTilt = typeof timbre.glottalTiltDbOct === 'number' && isFinite(timbre.glottalTiltDbOct)
+      ? Math.max(-18, Math.min(12, timbre.glottalTiltDbOct)) : 0;
+    var hasBaseRd = typeof timbre.baseRd === 'number' && isFinite(timbre.baseRd);
+    var baseRd = baseRdOf(timbre);
+    var fg = fgainOf(timbre);
+    var hfc = hfCohOf(timbre);
+    var vEq = hasVocalEqOf(timbre) ? timbre.vocalEq : (Array.isArray(timbre.outEq) ? timbre.outEq : null);
+    return {
+      gl: rawGl,
+      eq: timbre.sourceEq || null,
+      srcOnly: srcOnly,
+      out: vEq,
+      tailDb: tailDb,
+      s16: s16,
+      fidelity: fid,
+      glottalTiltDbOct: gTilt,
+      hasBaseRd: hasBaseRd,
+      baseRd: baseRd,
+      hasFgain: !!fg,
+      fgain: fg,
+      hasHfCoh: !!hfc,
+      hfCoh: hfc,
+      unifiedWideband: !!unifiedWideband
+    };
+  }
+
+  function voiceSourceDbAt(vf, hz, rate) {
+    if (!vf) return 0;
+    if (!('srcOnly' in vf)) return NSG.sourceDbAt(vf, hz, rate);
+    var base = vf.glottalTiltDbOct ? vf.glottalTiltDbOct * Math.log2(Math.max(80, hz) / 1000) : 0;
+    if (vf.srcOnly) base += NSG.sourceDbAt(vf.srcOnly, hz, rate);
+    return base;
+  }
+
+  function harmDbAt(amps, vf, k, oct, lastOctave) {
+    var n = amps.length;
+    if (k <= n) return amps[k - 1];
+    var tailDb = vf && vf.tailDb !== undefined ? vf.tailDb : TAIL_DB_OCT;
+    var u = oct - lastOctave, last = amps[n - 1];
+    var fid = vf && vf.fidelity > 0 ? vf.fidelity : 0;
+    if (fid > 0) {
+      var s16 = vf.s16 !== undefined ? vf.s16 : tailDb;
+      return last + tailDb * u + fid * 0.5 * (s16 - tailDb) * (1 - Math.exp(-2 * u));
+    }
+    return last + tailDb * u;
+  }
+
   /* ---------- 二阶级联全通相位色散滤波器（幅频恒等于 1，消除声门闭合脉冲蜂鸣感） ---------- */
   function makeAllPassSection(fc, q, sr) {
     var w0 = 2 * Math.PI * fc / sr;
@@ -358,7 +523,7 @@
      软腭 F2/F3 靠拢。所有收缩都使 F1 降低。 */
   function locusPairs(cons, nb, timbre) {
     if (!cons.pl || !nb || !nb.f) return null;
-    if (cons.pl === 'glo') return NSG.formantsOf(nb, timbre).pairs;
+    if (cons.pl === 'glo') return NSG.formantsOf(nb, timbre, SR).pairs;
     var F1 = nb.f[0], F2 = nb.f[1], F3 = nb.f[2], f2, f3, lip = nb.lip || 0;
     var f1 = Math.max(220, F1 * 0.55);
     if (cons.pl === 'lab') { f2 = 0.58 * F2 + 220; f3 = 0.88 * F3; lip += 0.08; }
@@ -372,7 +537,7 @@
     else { f2 = 0.65 * F2 + 650; f3 = Math.min(F3 * 0.92, f2 + 380 + 0.12 * Math.max(0, F3 - f2)); }
     f2 = Math.max(f2, f1 + 250);
     f3 = Math.max(f3, f2 + 300);
-    var lp = NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre).pairs; lp[1][1] = Math.min(lp[1][1], 140); lp[2][1] = Math.min(lp[2][1], 185); return lp;
+    var lp = NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre, SR).pairs; lp[1][1] = Math.min(lp[1][1], 140); lp[2][1] = Math.min(lp[2][1], 185); return lp;
   }
 
   /* 声母取其后紧邻的响音（元音/滑音/流音）做音轨参照。 */
@@ -423,14 +588,14 @@
       ? Math.max(f1 + 500, 1420, ZH_L_F2[0] * nb.f[1] + 720)
       : Math.max(f1 + 500, ZH_L_F2[0] * nb.f[1] + ZH_L_F2[1]);
     var f3 = Math.max(studioMode ? 2950 : ZH_L_F3, nb.f[2], f2 + (studioMode ? 650 : 600));
-    return NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre).pairs;
+    return NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre, SR).pairs;
   }
   function japaneseTapPairs(nb, timbre) {
     if (!nb || !nb.f) return null;
     var f1 = Math.max(220, Math.min(320, nb.f[0] * 0.42));
     var f2 = Math.max(f1 + 400, 0.36 * nb.f[1] + 1280);
     var f3 = Math.max(f2 + 400, 0.50 * nb.f[2] + 1450);
-    var lp = NSG.formantsOf({ f: [f1, f2, f3], lip: (nb.lip || 0) * 0.35 }, timbre).pairs;
+    var lp = NSG.formantsOf({ f: [f1, f2, f3], lip: (nb.lip || 0) * 0.35 }, timbre, SR).pairs;
     lp[0][1] = Math.max(lp[0][1], 110);
     lp[1][1] = Math.min(lp[1][1], 140);
     lp[2][1] = Math.min(lp[2][1], 185);
@@ -463,7 +628,7 @@
     var f2 = nb && nb.f ? Math.max(2050, 0.25 * nb.f[1] + 1650) : 2150;
     var f3 = nb && nb.f ? Math.max(2750, 0.35 * nb.f[2] + 1850) : 2800;
     var lip = nb && nb.lip ? nb.lip * 0.3 : 0;
-    return dampBreathPairs(NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre).pairs, JA_XJ_DAMP, JA_XJ_MIN_BW);
+    return dampBreathPairs(NSG.formantsOf({ f: [f1, f2, f3], lip: lip }, timbre, SR).pairs, JA_XJ_DAMP, JA_XJ_MIN_BW);
   }
   // 零点带宽：鼻辅音放宽到 NASAL_ZERO_BW（凹陷够深即可，过窄会只剩一声闷哼）；鼻化元音的零点离极点近，取窄些。
   function nasalZeroBw(pole, zero) { return 100 + (NASAL_ZERO_BW - 100) * Math.max(0, Math.min(1, (zero - pole) / 600)); }
@@ -499,7 +664,7 @@
       f2 = f2 * 0.60 + 400;
       f3 = (f3 + f2 + 500) * 0.5;
     }
-    return NSG.formantsOf({ f: [f1, f2, f3], lip: vowel.lip || 0 }, timbre).pairs;
+    return NSG.formantsOf({ f: [f1, f2, f3], lip: vowel.lip || 0 }, timbre, SR).pairs;
   }
 
   /* ---------- 等力度补偿 ----------
@@ -541,19 +706,31 @@
       if (calibrated) cpCorr[cpLen] = rateCorrection(f, bw);
       cpLen++;
     }
+    var fgC = null;
+    if (gl && gl.hasFgain && gl.fgain) {
+      fgC = [null, null, null, null];
+      for (var fgm = 0; fgm < 4; fgm++) {
+        var qm = Math.max(1.2, Math.min(5.5, pairs[fgm][0] / (2.2 * Math.max(30, pairs[fgm][1]))));
+        fgC[fgm] = peakingCoeffs(pairs[fgm][0], qm, gl.fgain[fgm], rate);
+      }
+    }
     var p = 0, w0 = 2 * Math.PI * f0 / rate;
     var cw0 = Math.cos(w0), sw0 = Math.sin(w0), cw = 1, sw = 0;
     var legacyTrig = !!NSG.LEGACY_SOUND;
     var hasGlOut = !!(gl && gl.out);
-    var tailDb = gl && gl.tailDb !== undefined ? gl.tailDb : TAIL_DB_OCT;
+    var hasHfCohP = !!(gl && gl.hasHfCoh && gl.hfCoh);
     for (var k = 1; k <= K; k++) {
       var oct = harmonicOctaves[k];
-      var db = k <= n ? amps[k - 1] : last + tailDb * (oct - lastOctave);
+      var db = harmDbAt(amps, gl, k, oct, lastOctave);
       db += tiltDb * oct + pitchDb;
       var fk = k * f0;
-      if (gl) db += NSG.sourceDbAt(gl, fk, rate);
+      if (gl) db += voiceSourceDbAt(gl, fk, rate);
       if (hasGlOut) db += NSG.outEqDbAt(gl.out, fk);
       var ak2 = Math.exp(db * LOG10_OVER_10);
+      if (hasHfCohP) {
+        var coh = hfCohAt(gl.hfCoh, fk);
+        ak2 *= coh * coh;
+      }
       if (legacyTrig) {
         var w = k * w0; cw = Math.cos(w); sw = Math.sin(w);
       } else {
@@ -579,6 +756,9 @@
           var dIu = bqu * sw + cqu * s2;
           g2 *= cpA2[qu] / (dRu * dRu + dIu * dIu + 1e-18);
         }
+      }
+      if (fgC) {
+        for (var fgi = 0; fgi < 4; fgi++) if (fgC[fgi]) g2 *= biquadMag2(fgC[fgi], cw, sw, c2, s2);
       }
       if (hasNz) {
         var pR = 1 - pB * cw - pC * c2, pI = pB * sw + pC * s2;
@@ -608,20 +788,22 @@
   var refPowerCache = null, refPowerKey = '';
   function refPower(timbre) {
     var key = [studioMode ? 1 : 0, timbre.height, NSG.genValue(timbre), timbre.fScale || 1, timbre.warp || 0, timbre.glottal || 0,
-      timbre.bwScale, timbre.hiShift, timbre.lip,
+      timbre.bwScale, timbre.hiShift, timbre.lip, fidelityOf(timbre), timbre.glottalTiltDbOct || 0,
       (timbre.vowelSpace || []).join(','), timbre.harmTailDb, timbre.tiltDb || 0, timbre.pitchTilt || 0, timbre.refF0 || 220,
-      (timbre.fRatio || []).join(','), (timbre.bwRatio || []).join(','),
+      (timbre.fRatio || []).join(','), (timbre.bwRatio || []).join(','), (timbre.formantGainDb || []).join(','),
       (timbre.higher || []).join(','), (timbre.sourceEq || []).join(','), (timbre.harm || []).join(','),
-      (timbre.outEq || []).join(',')].join('|');
+      (timbre.hfCoherence || []).join(','), (timbre.vocalEq || []).join(','), (timbre.outEq || []).join(',')].join('|');
     if (refPowerCache !== null && refPowerKey === key) return refPowerCache;
-    var pm = NSG.formantsOf(NSG.PHONES.a, timbre).pairs;
+    var pm = NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs;
     if (studioMode) applyHawksMillerBw(pm, timbre);
-    refPowerCache = chainPower(pm, 220, timbre.harm || NSG.defaultHarm(), pitchTiltAt(timbre, 220), NSG.sourceFilterOf(timbre));
+    refPowerCache = chainPower(pm, 220, timbre.harm || NSG.defaultHarm(), pitchTiltAt(timbre, 220), voiceFilterOf(timbre, false));
     refPowerKey = key;
     return refPowerCache;
   }
 
   function applyHawksMillerBw(pairs, timbre) {
+    var fid = fidelityOf(timbre);
+    if (fid >= 1) return pairs;
     var bwS = Math.max(0.7, Math.min(1.5, timbre.bwScale || 1));
     var br = Array.isArray(timbre.bwRatio) ? timbre.bwRatio : null;
     var f1 = pairs[0][0], f2 = pairs[1][0], f3 = pairs[2][0];
@@ -629,20 +811,20 @@
     var b1Min = (50 + 95 / (1 + Math.pow(f1 / 250, 2)) + 0.036 * f1) * bwS * (br && br[0] > 0 ? br[0] : 1);
     var b2Min = (70 + 0.028 * f2) * bwS * (br && br[1] > 0 ? br[1] : 1);
     var b3Min = (85 + 0.020 * f3) * (1 + 0.35 * maleW) * bwS * (br && br[2] > 0 ? br[2] : 1);
-    if (pairs[0][1] < b1Min) pairs[0][1] = b1Min;
-    if (pairs[1][1] < b2Min) pairs[1][1] = b2Min;
-    if (pairs[2][1] < b3Min) pairs[2][1] = b3Min;
+    if (pairs[0][1] < b1Min) pairs[0][1] = fid > 0 ? (b1Min + fid * (pairs[0][1] - b1Min)) : b1Min;
+    if (pairs[1][1] < b2Min) pairs[1][1] = fid > 0 ? (b2Min + fid * (pairs[1][1] - b2Min)) : b2Min;
+    if (pairs[2][1] < b3Min) pairs[2][1] = fid > 0 ? (b3Min + fid * (pairs[2][1] - b3Min)) : b3Min;
     if (pairs[3]) {
       var b4Min = (115 + 0.026 * pairs[3][0]) * (1 + 0.25 * maleW) * bwS;
-      if (pairs[3][1] < b4Min) pairs[3][1] = b4Min;
+      if (pairs[3][1] < b4Min) pairs[3][1] = fid > 0 ? (b4Min + fid * (pairs[3][1] - b4Min)) : b4Min;
     }
     if (pairs[4]) {
       var b5Min = (170 + 0.036 * pairs[4][0]) * bwS;
-      if (pairs[4][1] < b5Min) pairs[4][1] = b5Min;
+      if (pairs[4][1] < b5Min) pairs[4][1] = fid > 0 ? (b5Min + fid * (pairs[4][1] - b5Min)) : b5Min;
     }
     if (pairs[5]) {
       var b6Min = (220 + 0.042 * pairs[5][0]) * bwS;
-      if (pairs[5][1] < b6Min) pairs[5][1] = b6Min;
+      if (pairs[5][1] < b6Min) pairs[5][1] = fid > 0 ? (b6Min + fid * (pairs[5][1] - b6Min)) : b6Min;
     }
     return pairs;
   }
@@ -655,7 +837,7 @@
      因此不随音色、音高和后接元音漂移。 */
   /* 输出均衡作用在最终人声上，refPower 已把它计入参考元音；噪声功率也要按同一条 EQ 计，
      否则 EQ 压低高频的音色（如 f2）送气噪声会比标定值弱 1–3dB。 */
-  function noiseChainPower(pairs, outEq, lpHz, lpPoles, softness) {
+  function noiseChainPower(pairs, outEq, lpHz, lpPoles, softness, fgain) {
     var p = 0, NB = modeB ? 288 : 96, eq = Array.isArray(outEq) ? outEq : null;
     var aLp = lpHz > 0 ? Math.exp(-2 * Math.PI * lpHz / SR) : 0;
     var poles = lpHz > 0 ? (lpPoles || 1) : 0;
@@ -666,6 +848,14 @@
     var radAN = radShelfN ? Math.exp(-2 * Math.PI * RAD_NOM_HZ / SR) : 0;
     var radNum2N = radShelfN ? (1 - radAN) * (1 - radAN) : 1, radDenBN = 1 + radAN * radAN, rad2AN = 2 * radAN;
     var hcN = radShelfN ? hpcCoeffs(pairs[5] ? pairs[5][0] : 5200, SR) : null;
+    var fgN = null;
+    if (fgain) {
+      fgN = [null, null, null, null];
+      for (var fnm = 0; fnm < 4; fnm++) {
+        var qnm = Math.max(1.2, Math.min(5.5, pairs[fnm][0] / (2.2 * Math.max(30, pairs[fnm][1]))));
+        fgN[fnm] = peakingCoeffs(pairs[fnm][0], qnm, fgain[fnm], SR);
+      }
+    }
     var correction = useCorr ? pairs.map(function (pair) { return rateCorrection(pair[0], pair[1]); }) : null;
     var coefficients = pairs.map(function (pair) {
       var f = pair[0], bw = pair[1];
@@ -681,6 +871,9 @@
         var A = cf[0], B = cf[1], C = cf[2], dR = 1 - B * cw - C * c2, dI = B * sw + C * s2;
         g2 *= A * A / (dR * dR + dI * dI + 1e-18);
         if (useCorr) g2 *= Math.pow(1 + correction[q] * (1 - cw), 2);
+      }
+      if (fgN) {
+        for (var fni = 0; fni < 4; fni++) if (fgN[fni]) g2 *= biquadMag2(fgN[fni], cw, sw, c2, s2);
       }
       if (hcN) {
         var hNrN = hcN[0] + hcN[1] * cw + hcN[2] * c2, hNiN = -(hcN[1] * sw + hcN[2] * s2);
@@ -707,7 +900,7 @@
   // harmonics at high F0. Estimate the ACTUAL coloured-noise path separately;
   // a harmonic-only resonance guard cannot bound it.
   var aspirationGrid = null, aspirationWeights = null, aspirationWeightKey = null;
-  function aspirationPower(pairs, eq, airMix) {
+  function aspirationPower(pairs, eq, airMix, fgain, fid, noiseProf) {
     var bins = 288;
     if (!aspirationGrid) {
       aspirationGrid = [];
@@ -716,8 +909,10 @@
         aspirationGrid.push([Math.cos(w), Math.sin(w), Math.cos(2 * w), Math.sin(2 * w)]);
       }
     }
-    var stKey = studioMode && modeB ? 'S:' : '';
-    var key = stKey + airMix + ':' + (Array.isArray(eq) ? eq.join(',') : '');
+    var fidA = fid > 0 ? Math.min(1, fid) : 0;
+    var lowG = noiseProf ? noiseProf.lowGain : 1;
+    var stKey = studioMode && modeB ? ('S:' + fidA + ':') : '';
+    var key = stKey + lowG + ':' + airMix + ':' + (Array.isArray(eq) ? eq.join(',') : '');
     if (key !== aspirationWeightKey) {
       aspirationWeights = new Float64Array(bins);
       var asp = Math.exp(-2 * Math.PI * (studioMode && modeB ? 1250 : 1000) / SR), air = Math.exp(-2 * Math.PI * 6500 / SR);
@@ -733,10 +928,16 @@
         var low = lp(asp), hi = lp(air), mid = lp(body);
         var power;
         if (studioMode && modeB) {
-          var l2 = low[0] * low[0] + low[1] * low[1];
-          power = l2 * (1 - source) * (1 - source) / (1 + source * source - 2 * source * cw);
+          var l2 = (low[0] * low[0] + low[1] * low[1]) * lowG * lowG;
+          if (fidA > 0) {
+            var slp = lp(source);
+            var srRe = slp[0] + fidA * (1 - slp[0]), srIm = slp[1] * (1 - fidA);
+            power = l2 * (srRe * srRe + srIm * srIm);
+          } else {
+            power = l2 * (1 - source) * (1 - source) / (1 + source * source - 2 * source * cw);
+          }
         } else {
-          var re = low[0] + airMix * (hi[0] - mid[0]), im = low[1] + airMix * (hi[1] - mid[1]);
+          var re = (low[0] + airMix * (hi[0] - mid[0])) * lowG, im = (low[1] + airMix * (hi[1] - mid[1])) * lowG;
           power = (re * re + im * im) * (1 - source) * (1 - source) / (1 + source * source - 2 * source * cw);
         }
         if (Array.isArray(eq)) power *= Math.pow(10, NSG.outEqDbAt(eq, (j + 0.5) * SR / (2 * bins)) / 10);
@@ -750,6 +951,14 @@
       var b = 2 * r * Math.cos(2 * Math.PI * f / SR), c = -r * r;
       return f > 20 && f < SR / 2 ? [1 - b - c, b, c, studioMode ? 0 : rateCorrection(f, bw)] : null;
     });
+    var fgA = null;
+    if (fgain) {
+      fgA = [null, null, null, null];
+      for (var fam = 0; fam < 4; fam++) {
+        var qam = Math.max(1.2, Math.min(5.5, pairs[fam][0] / (2.2 * Math.max(30, pairs[fam][1]))));
+        fgA[fam] = peakingCoeffs(pairs[fam][0], qam, fgain[fam], SR);
+      }
+    }
     var hcA = (studioMode && modeB) ? hpcCoeffs(pairs[5] ? pairs[5][0] : 5200, SR) : null;
     var sum = 0;
     for (var k = 0; k < bins; k++) {
@@ -759,6 +968,9 @@
         var dr = 1 - cf[1] * grid[0] - cf[2] * grid[2], di = cf[1] * grid[1] + cf[2] * grid[3];
         var numerator = cf[0] * (1 + cf[3] * (1 - grid[0]));
         g2 *= numerator * numerator / (dr * dr + di * di + 1e-18);
+      }
+      if (fgA) {
+        for (var fai = 0; fai < 4; fai++) if (fgA[fai]) g2 *= biquadMag2(fgA[fai], grid[0], grid[1], grid[2], grid[3]);
       }
       if (hcA) {
         var hNrA = hcA[0] + hcA[1] * grid[0] + hcA[2] * grid[2], hNiA = -(hcA[1] * grid[1] + hcA[2] * grid[3]);
@@ -795,7 +1007,9 @@
     }
     var ref = refPower(timbre);
     var s = defRef > 1e-12 && ref > 1e-12 ? Math.max(0.5, Math.min(4, Math.sqrt(ref / defRef))) : 1;
-    if (fc > 0 && Array.isArray(timbre.outEq)) s *= Math.max(0.5, Math.min(2, 1 / Math.sqrt(bandEqPower(timbre.outEq, fc, bw || 1200))));
+    if (fc > 0 && !hasVocalEqOf(timbre) && Array.isArray(timbre.outEq)) {
+      s *= Math.max(0.5, Math.min(2, 1 / Math.sqrt(bandEqPower(timbre.outEq, fc, bw || 1200))));
+    }
     return s;
   }
   /* 咝音的带通噪声电平原本只对 s（6.1kHz）合适：中心频率越低，唇端辐射和带通峰值越小，
@@ -811,7 +1025,8 @@
   function tractNoiseGain(pairs, timbre, level, lpHz, lpPoles) {
     var soft = lpHz > 0 && typeof timbre.consonantSoftness === 'number' && isFinite(timbre.consonantSoftness) ?
       Math.max(0, Math.min(1, timbre.consonantSoftness)) : 0;
-    var np = noiseChainPower(pairs, timbre.outEq, lpHz, lpPoles, soft);
+    var vEqTn = hasVocalEqOf(timbre) ? timbre.vocalEq : timbre.outEq;
+    var np = noiseChainPower(pairs, vEqTn, lpHz, lpPoles, soft, fgainOf(timbre));
     return np > 1e-12 ? level * 0.30 * 0.92 * Math.sqrt(refPower(timbre) / 2) / Math.sqrt(np / 3) : 0;
   }
 
@@ -1225,7 +1440,7 @@
         note._breathPhone = breathId;
         var breath = NSG.PHONES[breathId] || NSG.PHONES.br;
         var bp = breath.brProfile || null;
-        var breathPairs = !timingOnly ? NSG.formantsOf(breath, timbre).pairs : null;
+        var breathPairs = !timingOnly ? NSG.formantsOf(breath, timbre, SR).pairs : null;
         if (breathPairs && bp && Array.isArray(breath.b)) {
           var brBwScale = timbre.bwScale || 1;
           for (var bbi = 0; bbi < Math.min(5, breath.b.length); bbi++) {
@@ -1933,7 +2148,7 @@
         continue;
       }
       var basePh = notePhoneAt(nuc);
-      var basePairs = NSG.formantsOf(basePh, timbre).pairs;
+      var basePairs = NSG.formantsOf(basePh, timbre, SR).pairs;
       if (studioMode) {
         if (basePh.t === 'V') applyHawksMillerBw(basePairs, timbre);
         else if (Array.isArray(basePh.b)) {
@@ -1945,12 +2160,13 @@
          否则 /ai/ 这种“前音响、后音轻”的音节会被按后音补偿而整体过响 */
       var pSum = 0, pN = 0, f0n = NSG.mtof(note.pitch || 60), ha = timbre.harm || NSG.defaultHarm();
       var noteTilt = pitchTiltAt(timbre, f0n);
+      var gl0 = voiceFilterOf(timbre, false);
       for (var cv = 0; cv < phones.length; cv++) {
         var phv = notePhoneAt(cv);
         if (phv.t !== 'V') continue;
-        var vp = NSG.formantsOf(phv, timbre).pairs;
+        var vp = NSG.formantsOf(phv, timbre, SR).pairs;
         if (studioMode) applyHawksMillerBw(vp, timbre);
-        pSum += chainPower(phv.nz >= 0.5 ? nasalVowelPairs(vp) : vp, f0n, ha, noteTilt, NSG.sourceFilterOf(timbre), phv.nz >= 0.5 ? nasalVowelNz(phv, timbre) : null);
+        pSum += chainPower(phv.nz >= 0.5 ? nasalVowelPairs(vp) : vp, f0n, ha, noteTilt, gl0, phv.nz >= 0.5 ? nasalVowelNz(phv, timbre) : null);
         pN++;
       }
       // 成音节鼻音（毋 m、黄 ng 等）没有元音，也要按鼻音声道做等力度补偿；
@@ -1959,7 +2175,7 @@
       for (var cn = 0; pN === 0 && cn < phones.length; cn++) {
         var phn = notePhone(phones[cn]);
         if (!(phn.t === 'N' || (phn.t === 'L' && phn.syllabic))) continue;
-        pSum += chainPower(phn.t === 'N' ? nasalTarget(NSG.formantsOf(phn, timbre).pairs, true) : NSG.formantsOf(phn, timbre).pairs, f0n, ha, noteTilt, NSG.sourceFilterOf(timbre));
+        pSum += chainPower(phn.t === 'N' ? nasalTarget(NSG.formantsOf(phn, timbre, SR).pairs, true) : NSG.formantsOf(phn, timbre, SR).pairs, f0n, ha, noteTilt, gl0);
         nasalN++;
       }
       var hasVowel = pN > 0;
@@ -1971,8 +2187,8 @@
       for (var ni = 0; isEnglish && ni < nuclei.length; ni++) {
         var np = 0, nn = 0, stop = ni + 1 < nuclei.length ? nuclei[ni + 1] : phones.length;
         for (var vi = nuclei[ni]; vi < stop; vi++) if (notePhone(phones[vi]).t === 'V') {
-          var phvi = notePhone(phones[vi]), vpi = NSG.formantsOf(phvi, timbre).pairs;
-          np += chainPower(phvi.nz >= 0.5 ? nasalVowelPairs(vpi) : vpi, f0n, ha, noteTilt, NSG.sourceFilterOf(timbre), phvi.nz >= 0.5 ? nasalVowelNz(phvi, timbre) : null);
+          var phvi = notePhone(phones[vi]), vpi = NSG.formantsOf(phvi, timbre, SR).pairs;
+          np += chainPower(phvi.nz >= 0.5 ? nasalVowelPairs(vpi) : vpi, f0n, ha, noteTilt, gl0, phvi.nz >= 0.5 ? nasalVowelNz(phvi, timbre) : null);
           nn++;
         }
         var gain = isEnglish && nn ? loudCompPower(np / nn, timbre) : comp;
@@ -1981,7 +2197,6 @@
       }
       // 鼻音、边音的电平按“相对相邻元音”的输出功率换算（与浊塞音同一口径），
       // 否则同一个 n 随音色、元音从 −15dB 到 +1dB 不等。
-      var gl0 = NSG.sourceFilterOf(timbre);
       function nearestVowel(index) {
         var best = -1;
         for (var q = 0; q < phones.length; q++) if (notePhoneAt(q).t === 'V' &&
@@ -1990,7 +2205,7 @@
       }
       function consonantPairsVowel(index) {
         var nb = nearestVowel(index);
-        var p = nb ? NSG.formantsOf(nb, timbre).pairs : basePairs;
+        var p = nb ? NSG.formantsOf(nb, timbre, SR).pairs : basePairs;
         if (studioMode && nb && nb.t === 'V') applyHawksMillerBw(p, timbre);
         return p;
       }
@@ -2003,7 +2218,7 @@
       for (var c2 = 0; c2 < phones.length; c2++) {
         var phoneEv0 = ev.length;
         var ph = notePhoneAt(c2);
-        var fm = NSG.formantsOf(ph, timbre);
+        var fm = NSG.formantsOf(ph, timbre, SR);
         if (studioMode) {
           if (ph.t === 'V') applyHawksMillerBw(fm.pairs, timbre);
           else if ((ph.t === 'N' || ph.t === 'L' || ph.t === 'G' || ph.t === 'T') && Array.isArray(ph.b)) {
@@ -2019,7 +2234,7 @@
         }
         var segmentComp = isEnglish ? nucleusGains[nearestNucleus] : comp;
         var consonantPairs = isEnglish && nuclei.length > 1 ?
-          NSG.formantsOf(notePhone(phones[nuclei[nearestNucleus]]), timbre).pairs : basePairs;
+          NSG.formantsOf(notePhone(phones[nuclei[nearestNucleus]]), timbre, SR).pairs : basePairs;
         // 只用于声母：韵尾辅音的元音→闭塞过渡发生在声带收声途中，几乎听不到，
         // 反而会改变已标定的韵尾摩擦（英语 -dʒ、闽南语 -p/-t/-k）。
         var onsetCons = c2 < nuclei[nearestNucleus];
@@ -2114,7 +2329,7 @@
           var lNb = onsetCons && hasVowel && (phones[c2] === 'l_zh' || enClearL) ? locusNeighbour(phones, c2, locusResolve) : null;
           var enDarkL = noteLang === 'en' && !onsetCons && phones[c2] === 'l' && geminateRole[c2] !== 'first';
           var lPairs = lNb && lNb.f ? mandarinLateral(lNb, timbre) :
-            enDarkL ? NSG.formantsOf({ f: [340, 760, 2650], lip: 0.02 }, timbre).pairs : fm.pairs;
+            enDarkL ? NSG.formantsOf({ f: [340, 760, 2650], lip: 0.02 }, timbre, SR).pairs : fm.pairs;
           // F1 位于基频以下时，窄峰会把边音也压成低频嗡声。放宽持阻段的 F1，保留口腔 F2/F3 能量。
           if (clear === 'L' || enClearL || enDarkL) lPairs[0][1] = Math.max(lPairs[0][1], 350);
           ev.push({ t0: t0, t1: t1, kind: 'G', pairs: lPairs,
@@ -2185,7 +2400,7 @@
             for (var vp = 0; vp < phones.length; vp++) {
               if (notePhone(phones[vp]).t === 'V' && (nearest < 0 || Math.abs(vp - c2) < Math.abs(nearest - c2))) nearest = vp;
             }
-            if (nearest >= 0) frictionPairs = NSG.formantsOf(notePhone(phones[nearest]), timbre).pairs;
+            if (nearest >= 0) frictionPairs = NSG.formantsOf(notePhone(phones[nearest]), timbre, SR).pairs;
           }
           // 通用擦音表是一组 /ə/ 式的固定峰；有部位信息时改用随相邻元音变化的音轨。
           // 英语 /v/ 的弱带声已按相邻元音声道单独标定，保持不变。
@@ -2193,7 +2408,7 @@
           else if ((isRomance || isEsperanto || noteLang === 'tlh' || (noteLang === 'fi' && ph.pl === 'glo')) && !locus && !(labiodental && ph.na.v) && ph.pl) {
             var nbFric = nearestVowel(c2);
             if (nbFric) {
-              frictionPairs = ph.pl === 'glo' ? NSG.formantsOf(nbFric, timbre).pairs : (locusPairs(ph, nbFric, timbre) || frictionPairs);
+              frictionPairs = ph.pl === 'glo' ? NSG.formantsOf(nbFric, timbre, SR).pairs : (locusPairs(ph, nbFric, timbre) || frictionPairs);
             }
           }
           if (japaneseH) frictionPairs = dampBreathPairs(frictionPairs, JA_H_DAMP, JA_H_MIN_BW);
@@ -2300,7 +2515,7 @@
             if (mandarinC || mandarinCh || mandarinQ) {
               var aspRelease = ev[ev.length - 1];
               var aspNeighbour = affrNeighbour;
-              aspRelease.aspPairs = aspNeighbour ? NSG.formantsOf(aspNeighbour, timbre).pairs : basePairs;
+              aspRelease.aspPairs = aspNeighbour ? NSG.formantsOf(aspNeighbour, timbre, SR).pairs : basePairs;
               if (studioMode) {
                 aspRelease.aspStart = mandarinC ? 0.36 : mandarinQ ? 0.42 : 0.40;
                 aspRelease.aspEnd = mandarinC ? 0.84 : mandarinQ ? 0.90 : 0.90;
@@ -2329,7 +2544,7 @@
             closD = Math.min(closD, Math.max(0.022, Math.min(0.036, d * 0.55)));
           }
           var nbStop = onsetCons ? locusNeighbour(phones, c2, locusResolve) : null;
-          var vowelPairs = nbStop ? NSG.formantsOf(nbStop, timbre).pairs :
+          var vowelPairs = nbStop ? NSG.formantsOf(nbStop, timbre, SR).pairs :
             (noteLang === 'en' && hasVowel ? consonantPairsVowel(c2) : basePairs);
           if (noteLang === 'en' && !onsetCons && hasVowel) consonantPairs = vowelPairs;
           // 闭音元音（如英语 /u/）在高音区达到 av=3.0 上限时，实际响度低于参考元音；爆破与送气按同比例下调，避免压过元音。
@@ -2337,9 +2552,9 @@
             Math.min(1, nucleusLevels[nearestNucleus] / Math.sqrt(Math.max(1e-18, refPower(timbre)))) : 1;
           // 浊音段电平按“相对后接元音”换算：闭塞/音轨声道的功率随音色差很多，固定 av 会让
           // 同一个 ga 在不同歌手上从 −4dB 到 −21dB 不等。
-          var pVowel = voicedStop ? chainPower(vowelPairs, f0n, ha, timbre.tiltDb || 0, NSG.sourceFilterOf(timbre)) : 0;
+          var pVowel = voicedStop ? chainPower(vowelPairs, f0n, ha, timbre.tiltDb || 0, gl0) : 0;
           var voicedAv = function (pairs, level) {
-            var pX = chainPower(pairs, f0n, ha, timbre.tiltDb || 0, NSG.sourceFilterOf(timbre));
+            var pX = chainPower(pairs, f0n, ha, timbre.tiltDb || 0, gl0);
             return pX > 1e-12 ? Math.min(1.2, level * Math.sqrt(pVowel / pX)) * segmentComp : 0;
           }; var stopFc = ph.pl === 'vel' && consonantPairs ? Math.max(1250, Math.min(3400, 0.30 * (ph.na ? ph.na.f : 2000) + 0.70 * consonantPairs[1][0])) : (ph.na ? ph.na.f : 2000), stopFbw = ph.na ? ph.na.b : 1200;
           if (studioMode && !voicedStop) {
@@ -3106,7 +3321,12 @@
        滑音、颤音或声道过渡途中，某阶谐波可能扫过窄的 F1/F2，瞬时多出 10–20dB，
        听起来是一下“冲”或爆。每 8ms 比较当前声道与当前 F0 的级联功率和该音稳态功率，
        超出 2dB 的部分全部压回；只降不升，正常的颤音起伏与力度不受影响。 */
-    var ha = timbre.harm || NSG.defaultHarm(), tiltG = timbre.tiltDb || 0, glG = NSG.sourceFilterOf(timbre);
+    var fid = fidelityOf(timbre), keepColor = 1 - fid;
+    var hasExplicitBaseRd = typeof timbre.baseRd === 'number' && isFinite(timbre.baseRd);
+    var voicedEqCtrl = hasVocalEqOf(timbre) ? timbre.vocalEq : timbre.outEq;
+    var fgCtrl = fgainOf(timbre);
+    var noiseProfCtrl = noiseProfileOf(timbre);
+    var ha = timbre.harm || NSG.defaultHarm(), tiltG = timbre.tiltDb || 0, glG = voiceFilterOf(timbre, false);
     var guard = 1, guardT = 1, guardIdle = true, aGuardD = 1 - Math.exp(-dt / 0.008), aGuardU = 1 - Math.exp(-dt / 0.015), aGuardNasal = 1 - Math.exp(-dt / 0.005);
     var guardRefCache = { pairs: null, pitch: NaN, tilt: NaN, az: -1, power: 0 };
     var guardXfCache = { xfPairs: null, pairs: null, pitch: NaN, tilt: NaN, az: -1, p0: 0, p1: 0 };
@@ -3114,9 +3334,9 @@
     var aspirationScale = 1, aspirationTarget = 1, aspirationReference = 1;
     var airMixCtrl = typeof aspAirMix === 'number' ? aspAirMix : (research ? 0.18 : 0);
     if (balanceAspiration && (studioMode || timbre.breath > 0)) {
-      var referencePairs = NSG.formantsOf(NSG.PHONES.a, timbre).pairs;
+      var referencePairs = NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs;
       if (studioMode) applyHawksMillerBw(referencePairs, timbre);
-      aspirationReference = refPower(timbre) / Math.max(1e-24, aspirationPower(referencePairs, timbre.outEq, airMixCtrl));
+      aspirationReference = refPower(timbre) / Math.max(1e-24, aspirationPower(referencePairs, voicedEqCtrl, airMixCtrl, fgCtrl, fid, noiseProfCtrl));
     }
 
     var ci = 0, noteIdx = 0, velocity = 1, mixGain = 1, lastF0 = NSG.mtof(curMidi);
@@ -3153,9 +3373,8 @@
     if (humAmt > 0) {
       lfTab = getLfTable();
       // Base vocal-fold tension from timbre cues: breathier/softer -> higher Rd,
-      // chestier/stronger glottal -> lower Rd.
-      humBaseRd = Math.max(0.75, Math.min(1.45,
-        1.05 + 1.8 * ((timbre.breath || 0) - 0.035) - 0.25 * (timbre.glottal || 0) - 0.015 * (timbre.tiltDb || 0)));
+      // chestier/stronger glottal -> lower Rd (or explicit timbre.baseRd).
+      humBaseRd = baseRdOf(timbre);
       humCurRd = humBaseRd;
       humPassHz = (studioMode ? 305 : 310) * Math.pow(nasScHum, studioMode ? 0.85 : 0.78);
       markPhonationPhrases(notes, ev);
@@ -3794,11 +4013,14 @@
           if (studioMode) {
             var octReg = Math.log2(Math.max(60, f0) / humCenterHz);
             var effDrive = Math.max(0, Math.min(1.25, 0.65 + 0.55 * (hVelNorm + 0.55 * dynOctCur + sungEffort)));
-            var lowCutOct = isHighVoiceHum ? 0.14 : 0.08;
+            var lowCutOct = (fid > 0 || hasExplicitBaseRd) ? -0.25 : (isHighVoiceHum ? 0.14 : 0.08);
             if (octReg < lowCutOct) {
               var lowRel = Math.max(0, Math.min(1, (lowCutOct - octReg) / 0.85));
               var beltSup = Math.max(0, Math.min(0.70, 0.55 * Math.max(0, hVelNorm + 0.55 * dynOctCur + sungEffort)));
-              tgtRd += (isHighVoiceHum ? 1.12 : 0.45) * Math.pow(lowRel, 1.15) * (1 - beltSup);
+              var lowBoost = (fid > 0 || hasExplicitBaseRd)
+                ? (isHighVoiceHum ? 0.24 : 0.18) * (1 - 0.65 * fid)
+                : (isHighVoiceHum ? 1.12 : 0.45);
+              tgtRd += lowBoost * Math.pow(lowRel, 1.15) * (1 - beltSup);
             }
             var mixMinOct = isHighVoiceHum ? 0.08 : 0.05;
             var mixMaxOct = isHighVoiceHum ? 1.05 : 0.88;
@@ -3882,7 +4104,8 @@
         }
         tgtRd = studioMode ? Math.max(0.58, Math.min(2.50, tgtRd)) : Math.max(0.35, Math.min(2.65, tgtRd));
         humCurRd += (tgtRd - humCurRd) * humRdAlpha;
-        humRdOut = 1.05 + (humCurRd - 1.05) * humAmt;
+        var rdNeutral = hasExplicitBaseRd ? humBaseRd : (1.05 + fid * (humBaseRd - 1.05));
+        humRdOut = rdNeutral + (humCurRd - rdNeutral) * humAmt;
         var rdPos = Math.max(0, Math.min(lfTab.nrd - 1.0001, (humRdOut - lfTab.rdMin) / lfTab.rdStep));
         var rIdx = rdPos | 0, rFr = rdPos - rIdx;
         humOqOut = lfTab.oq[rIdx] + (lfTab.oq[rIdx + 1] - lfTab.oq[rIdx]) * rFr;
@@ -3966,7 +4189,7 @@
       if (balanceAspiration && (studioMode || timbre.breath > 0) && voicedNote && curAv >= 1e-3) {
         if (onsetNow || fr % 4 === 0) {
           var voicePower = computedBasePower >= 0 ? computedBasePower : chainPower(cur, f0, ha, guardTilt, glG);
-          var airPower = aspirationPower(cur, timbre.outEq, airMixCtrl);
+          var airPower = aspirationPower(cur, voicedEqCtrl, airMixCtrl, fgCtrl, fid, noiseProfCtrl);
           aspirationTarget = Math.min(1, Math.sqrt(Math.max(0, voicePower) / Math.max(1e-24, airPower * aspirationReference)));
         }
         // Attenuate promptly at a dangerous tract/pitch combination; restore
@@ -4014,7 +4237,9 @@
       var liveLipOut = articState ? articState.lip : curLip;
       if (studioMode) {
         if (e && e.kind === 'V' && curAv >= 0.02) applyHawksMillerBw(fbOut, timbre);
-        var rdOpenBw = Math.max(0, humRdOut - 1.0);
+        var rdAnchorBw = (fid > 0 || hasExplicitBaseRd)
+          ? (1.0 + (hasExplicitBaseRd ? 1 : fid) * (Math.max(1.0, humBaseRd) - 1.0)) : 1.0;
+        var rdOpenBw = Math.max(0, humRdOut - rdAnchorBw);
         if (rdOpenBw > 0) {
           fbOut[0][1] = Math.max(30, fbOut[0][1] * (1 + 0.40 * rdOpenBw));
           fbOut[1][1] = Math.max(30, fbOut[1][1] * (1 + 0.28 * rdOpenBw));
@@ -4023,12 +4248,12 @@
         var frontNormH = (fbOut[1][0] - 1400) / 1000;
         var jawNormH = (fbOut[0][0] - 500) / 500;
         var pitchOctH = Math.max(-1, Math.min(1, Math.log2(Math.max(80, f0) / (timbre.refF0 || 220))));
-        var hiMod = 1 + 0.025 * frontNormH - 0.015 * jawNormH + 0.028 * pitchOctH;
+        var hiMod = 1 + keepColor * (0.025 * frontNormH - 0.015 * jawNormH + 0.028 * pitchOctH);
         for (var hfk = 3; hfk < 6; hfk++) {
           fbOut[hfk][0] = Math.max(fbOut[hfk - 1][0] + 150, Math.min(fLim, fbOut[hfk][0] * hiMod));
         }
         if (e && e.kind === 'V' && curAv >= 0.02) {
-          var ringGate = Math.max(0, Math.min(1, (pitchOctH - 0.25) / 0.55)) * Math.max(0, Math.min(1, (1.20 - humRdOut) / 0.30));
+          var ringGate = keepColor * Math.max(0, Math.min(1, (pitchOctH - 0.25) / 0.55)) * Math.max(0, Math.min(1, (1.20 - humRdOut) / 0.30));
           if (studioMode && !isHighVoiceHum) ringGate *= 0.25;
           if (ringGate > 0.01) {
             var sfTarget = isHighVoiceHum ? 3250 : (studioMode ? 3050 : 2800);
@@ -4065,8 +4290,10 @@
           }
         }
       }
-      var effBreathCtrl = studioMode ? Math.max(0.008, timbre.breath || 0) : (timbre.breath || 0);
-      var effNasalScale = studioMode ? Math.max(0.12, timbre.nasal || 0.4) : (timbre.nasal || 0.4);
+      var rawBreathCtrl = typeof timbre.breath === 'number' && isFinite(timbre.breath) ? Math.max(0, timbre.breath) : 0;
+      var effBreathCtrl = studioMode ? Math.max(0.008 * keepColor, rawBreathCtrl) : rawBreathCtrl;
+      var rawNasalCtrl = typeof timbre.nasal === 'number' && isFinite(timbre.nasal) ? Math.max(0, timbre.nasal) : 0.4;
+      var effNasalScale = studioMode ? Math.max(0.12 * keepColor, rawNasalCtrl) : rawNasalCtrl;
       var outVel = (e && e.noteVel !== undefined && e.kind !== 'V' && t < e.noteStart - 1e-6) ? e.noteVel : velocity;
       ctrl[ctrlIdx] = {
         t: t, f0: f0, av: curAv * 0.92 * velocity * guard * orgTremolo * humTremolo * humEndTaper * humOnsetSwell,
@@ -4189,10 +4416,84 @@
   }
 
   var LOG10_OVER_20_SRC = Math.LN10 / 20;
-  function setHarmonics(src, f0, tiltDb, gl, smoothCutoff, smoothBlend, organicAmt, organicGate, humanizeAmt, rd, snapPhase) {
+  function lfTotalDb(lt, rdIn, k, khz, oct, studio) {
+    var rdMax = lt.rdMin + (lt.nrd - 1) * lt.rdStep;
+    var stRd = Math.max(lt.rdMin, Math.min(rdMax, rdIn));
+    var rPos = (stRd - lt.rdMin) / lt.rdStep;
+    var rI = Math.min(lt.nrd - 2, rPos | 0), fr = rPos - rI;
+    var mIdx = k <= lt.nh ? k - 1 : lt.nh - 1;
+    var mDelta = lt.magDelta[rI][mIdx] + (lt.magDelta[rI + 1][mIdx] - lt.magDelta[rI][mIdx]) * fr;
+    if (studio) {
+      var d = 0;
+      if (stRd > 1.35 && oct > 0.85) d -= 1.15 * (stRd - 1.35) * (oct - 0.85);
+      var mClamped = Math.max(-10, Math.min(6.5, mDelta));
+      var lfScale;
+      if (mClamped > 0) {
+        var fkT = Math.max(0, Math.min(1, (khz - 1200) / 2200));
+        var kT = Math.max(0, Math.min(1, (k - 4) / 10));
+        var uT = fkT > kT ? fkT : kT;
+        lfScale = 1 - 0.82 * (uT * uT * (3 - 2 * uT));
+      } else {
+        lfScale = 0.75;
+      }
+      var rdComp = lt.rdCompDb ? (lt.rdCompDb[rI] + (lt.rdCompDb[rI + 1] - lt.rdCompDb[rI]) * fr) : 0;
+      d += lfScale * mClamped + rdComp;
+      if (stRd > 1.12) {
+        var oqU = Math.min(1.1, stRd - 1.12);
+        if (k === 1) d += 3.8 * oqU;
+        else if (k === 2) d -= 1.4 * oqU;
+      } else if (stRd < 0.96) {
+        var skewU = Math.min(0.45, 0.96 - stRd) / 0.45;
+        if (k === 1) d -= 0.9 * skewU;
+        else if (k === 2) d += 2.6 * skewU;
+        else if (k === 3) d += 1.2 * skewU;
+      }
+      return d;
+    }
+    return 0.68 * mDelta;
+  }
+
+  function tractJoinGain(pairs, gl, nMix, studio) {
+    var f5 = Math.max(2500, pairs[4][0]);
+    var f6 = Math.max(f5 + 300, pairs[5][0]);
+    var fJoin = 0.5 * (f5 + f6);
+    var wj = 2 * Math.PI * fJoin / SR;
+    var cwj = Math.cos(wj), swj = Math.sin(wj);
+    var c2j = cwj * cwj - swj * swj, s2j = 2 * cwj * swj;
+    var g2Join = 1;
+    for (var q = 0; q < 6; q++) {
+      var fq = pairs[q][0], bwq = pairs[q][1];
+      if (fq > 20 && fq < SR * 0.5) {
+        var rq = Math.exp(-Math.PI * Math.max(30, bwq) / SR);
+        var bq = 2 * rq * Math.cos(2 * Math.PI * fq / SR), cq = -rq * rq;
+        var aq = Math.max(1e-9, 1 - bq - cq);
+        var dr = 1 - bq * cwj - cq * c2j, di = bq * swj + cq * s2j;
+        var mag2 = (aq * aq) / (dr * dr + di * di + 1e-18);
+        if (modeB && !studio) {
+          var cf = 1 + rateCorrection(fq, bwq) * (1 - cwj);
+          mag2 *= cf * cf;
+        }
+        g2Join *= mag2;
+      }
+    }
+    if (gl && gl.hasFgain && gl.fgain) {
+      var fgScale = 1 - 0.5 * nMix;
+      for (var m = 0; m < 4; m++) {
+        var qm = Math.max(1.2, Math.min(5.5, pairs[m][0] / (2.2 * Math.max(30, pairs[m][1]))));
+        var pc = peakingCoeffs(pairs[m][0], qm, gl.fgain[m] * fgScale, SR);
+        if (pc) g2Join *= biquadMag2(pc, cwj, swj, c2j, s2j);
+      }
+    }
+    if (studio) {
+      var hc = hpcCoeffs(f6, SR);
+      g2Join *= biquadMag2(hc, cwj, swj, c2j, s2j);
+    }
+    return [f6, Math.max(0.02, Math.min(8, Math.sqrt(g2Join)))];
+  }
+
+  function setHarmonics(src, f0, tiltDb, gl, f6Hz, smoothCutoff, smoothBlend, organicAmt, organicGate, humanizeAmt, rd, snapPhase) {
     var n = src.amps.length;
-    var tailDb = gl && gl.tailDb !== undefined ? gl.tailDb : TAIL_DB_OCT;
-    var last = src.amps[n - 1], lastOctave = Math.log(n) / Math.LN2;
+    var lastOctave = Math.log(n) / Math.LN2;
     var pitchDb = 20 * Math.log(f0 / 262) * NSG.PITCH_EXP;
     var count = src.phase.length;
     var K = Math.max(1, Math.min(count, Math.floor(SOURCE_TOP / Math.max(40, f0))));
@@ -4231,7 +4532,7 @@
       for (var hb2 = 0; hb2 < 32; hb2++) driftOut[hb2] -= driftMean;
     }
     var useLf = humanizeAmt > 0 && !!src.lfTable;
-    var lfP0 = null, lfP1 = null, lfModal = null, lfM0 = null, lfM1 = null, lfFr = 0, lfNh = 0, fCoh = 2400;
+    var lfP0 = null, lfP1 = null, lfModal = null, lfFr = 0, lfNh = 0, fCoh = 2400;
     var stDispStart = 1550, stRd = 1.05, stCohCeil = 0.25, stCohStart = 4800, stDt = HOP / SR;
     var stJit = src.partPhaseJit, stVel = src.partPhaseVel, stRnd = src.partRnd;
     if (useLf) {
@@ -4243,7 +4544,6 @@
       lfFr = rPos - rI;
       lfP0 = lt.phase[rI]; lfP1 = lt.phase[rI + 1];
       lfModal = lt.phase[Math.round((1 - lt.rdMin) / lt.rdStep)];
-      lfM0 = lt.magDelta[rI]; lfM1 = lt.magDelta[rI + 1];
       lfNh = lt.nh;
       // Tighter chest voice stays phase-coherent higher; breathy voice disperses earlier.
       fCoh = Math.max(1500, Math.min(3000, 2650 - 480 * (rdClamped - 1.0)));
@@ -4253,45 +4553,20 @@
         stCohCeil = 0.38 - 0.14 * stRdU;
         stCohStart = 5400 - 800 * stRdU;
       }
-      var rdComp = (studioMode && lt.rdCompDb) ? (lt.rdCompDb[rI] + (lt.rdCompDb[rI + 1] - lt.rdCompDb[rI]) * lfFr) : 0;
     }
     for (var k = 1; k <= K; k++) {
       var oct = harmonicOctaves[k];                 // 以 H1 为 0 倍频程
-      var db = k <= n ? src.amps[k - 1] : last + tailDb * (oct - lastOctave);
+      var db = harmDbAt(src.amps, gl, k, oct, lastOctave);
       db += tiltDb * oct + pitchDb;
-      if (studioMode && useLf && stRd > 1.35 && oct > 0.85) db -= 1.15 * (stRd - 1.35) * (oct - 0.85);
       var khz = k * f0;
-      if (gl) db += NSG.sourceDbAt(gl, khz, SR);
+      if (gl) db += voiceSourceDbAt(gl, khz, SR);
       if (useLf) {
-        var mIdx = k <= lfNh ? k - 1 : lfNh - 1;
-        var mDelta = lfM0[mIdx] + (lfM1[mIdx] - lfM0[mIdx]) * lfFr;
-        // The frame's Rd already blends toward modal at low humanize settings.
-        if (studioMode) {
-          var mClamped = Math.max(-10, Math.min(6.5, mDelta));
-          var lfScale;
-          if (mClamped > 0) {
-            var fkT = Math.max(0, Math.min(1, (khz - 1200) / 2200));
-            var kT = Math.max(0, Math.min(1, (k - 4) / 10));
-            var uT = fkT > kT ? fkT : kT;
-            lfScale = 1 - 0.82 * (uT * uT * (3 - 2 * uT));
-          } else {
-            lfScale = 0.75;
-          }
-          db += lfScale * mClamped;
-          db += rdComp;
-          if (stRd > 1.12) {
-            var oqU = Math.min(1.1, stRd - 1.12);
-            if (k === 1) db += 3.8 * oqU;
-            else if (k === 2) db -= 1.4 * oqU;
-          } else if (stRd < 0.96) {
-            var skewU = Math.min(0.45, 0.96 - stRd) / 0.45;
-            if (k === 1) db -= 0.9 * skewU;
-            else if (k === 2) db += 2.6 * skewU;
-            else if (k === 3) db += 1.2 * skewU;
-          }
-        } else {
-          db += 0.68 * mDelta;
+        var dLf = lfTotalDb(src.lfTable, stRd, k, khz, oct, studioMode);
+        if (gl && (gl.hasBaseRd || gl.fidelity > 0)) {
+          var anchorW = gl.hasBaseRd ? 1 : gl.fidelity;
+          dLf -= anchorW * lfTotalDb(src.lfTable, gl.baseRd, k, khz, oct, studioMode);
         }
+        db += dLf;
         var tgtOff;
         if (studioMode && stJit) {
           var lfPhSt = k <= lfNh ? (lfP0[k - 1] + (lfP1[k - 1] - lfP0[k - 1]) * lfFr) : 0;
@@ -4354,14 +4629,33 @@
       var a = legacyPow ? Math.pow(10, db / 20) : Math.exp(db * LOG10_OVER_20_SRC);
       if (modeB) src.fullTarget[k - 1] = a;
       var target = a < 1e-6 ? 0 : a;
-      if (useLf && studioMode && khz > stCohStart && target > 0) {
-        var xtC = Math.min(1, (khz - stCohStart) / 4200);
-        var sCoh = xtC * xtC * (3 - 2 * xtC);
-        target *= 1 - (1 - stCohCeil) * sCoh;
-      }
-      if (xfStart > 0 && khz > xfStart) {
-        var xr = Math.min(1, (khz - xfStart) / 1400);
-        target *= 1 - sb * xr * xr * (3 - 2 * xr);
+      if (gl && gl.unifiedWideband) {
+        var f6Eff = Math.max(2800, f6Hz || 5200);
+        if (gl.hasHfCoh && gl.hfCoh) {
+          target *= hfCohAt(gl.hfCoh, khz);
+        } else if (useLf && studioMode && khz > stCohStart && target > 0) {
+          var xtCu = Math.min(1, (khz - stCohStart) / 4200);
+          var sCohU = xtCu * xtCu * (3 - 2 * xtCu);
+          var legU = 1 - (1 - stCohCeil) * sCohU;
+          target *= legU + (gl.fidelity || 0) * (1 - legU);
+        }
+        if (khz > f6Eff) {
+          var uHi = Math.min(1, (khz - f6Eff) / 1400);
+          target *= 1 - uHi * uHi * (3 - 2 * uHi);
+        }
+      } else {
+        if (gl && gl.hasHfCoh && gl.hfCoh) {
+          target *= hfCohAt(gl.hfCoh, khz);
+        } else if (useLf && studioMode && khz > stCohStart && target > 0) {
+          var xtC = Math.min(1, (khz - stCohStart) / 4200);
+          var sCoh = xtC * xtC * (3 - 2 * xtC);
+          var leg = 1 - (1 - stCohCeil) * sCoh;
+          target *= leg + ((gl && gl.fidelity) || 0) * (1 - leg);
+        }
+        if (xfStart > 0 && khz > xfStart) {
+          var xr = Math.min(1, (khz - xfStart) / 1400);
+          target *= 1 - sb * xr * xr * (3 - 2 * xr);
+        }
       }
       src.target[k - 1] = target;
       var st = (target - src.amp[k - 1]) / HOP;
@@ -4430,7 +4724,7 @@
   };
   var modeBF02EqKey = null;
   function modeBRefinementOf(timbre) {
-    if (timbre.modeBOutEq || !Array.isArray(timbre.outEq)) return null;
+    if (timbre.modeBOutEq || hasVocalEqOf(timbre) || !Array.isArray(timbre.outEq)) return null;
     if (modeBF02EqKey === null) {
       var f2p = NSG.presetById('f2');
       modeBF02EqKey = (f2p && Array.isArray(f2p.outEq)) ? f2p.outEq.join(',') : '';
@@ -4492,11 +4786,18 @@
   function makeVoicedAir(timbre, compensateEq, soften, refine, tractJoin, smoothBlend, perturbBlend) {
     var sb = smoothBlend === true ? 1 : smoothBlend === false ? 0 : (typeof smoothBlend === 'number' && isFinite(smoothBlend) ? Math.max(0, Math.min(1, smoothBlend)) : 0);
     var pb = perturbBlend === true ? 1 : perturbBlend === false ? 0 : (typeof perturbBlend === 'number' && isFinite(perturbBlend) ? Math.max(0, Math.min(1, perturbBlend)) : 0);
-    var f6 = NSG.formantsOf(NSG.PHONES.a, timbre).pairs[5][0], curve = [];
-    var radASt = studioMode ? Math.exp(-2 * Math.PI * RAD_NOM_HZ / SR) : 0;
+    var fid = fidelityOf(timbre), keepColor = 1 - fid;
+    var nProf = noiseProfileOf(timbre);
+    var f6 = NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs[5][0], curve = [];
     for (var i = 0; i < 64; i++) {
       var hz = 50 * Math.pow(400, i / 63);
-      if (studioMode) {
+      if (nProf.hasNoiseEq) {
+        var hpU = Math.max(0, Math.min(1, (hz - 3200) / 2200));
+        var hpW = hpU * hpU * (3 - 2 * hpU);
+        var topN = hz <= 16500 ? 1 : hz >= 19500 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * (hz - 16500) / 3000);
+        var gateDb = 20 * Math.log10(Math.max(1e-6, hpW * topN));
+        curve.push(Math.max(-120, Math.min(24, gateDb + noiseEqDbAt(nProf.eq, hz))));
+      } else if (studioMode) {
         var fadeSt = Math.max(0, Math.min(1, (hz - 5600) / 2800));
         fadeSt = fadeSt * fadeSt * (3 - 2 * fadeSt);
         var rollSt = Math.pow(Math.max(1, hz / 7500), -1.15);
@@ -4517,15 +4818,23 @@
     }
     var power = 0, bins = 2048;
     var nomResR = Math.exp(-Math.PI * 6800 / SR), nomResB = 2 * nomResR * Math.cos(2 * Math.PI * 6500 / SR), nomResC = -nomResR * nomResR, nomResA2 = (1 - nomResB - nomResC) * (1 - nomResB - nomResC);
+    var vEqAir = hasVocalEqOf(timbre) ? timbre.vocalEq : timbre.outEq;
     for (var b = 0; b < bins; b++) {
       var f = (b + 0.5) * SR / (2 * bins);
       var db = NSG.outEqDbAt(curve, f);
-      if (compensateEq && Array.isArray(timbre.outEq)) db += NSG.outEqDbAt(timbre.outEq, f);
+      if (compensateEq && Array.isArray(vEqAir)) db += NSG.outEqDbAt(vEqAir, f);
       var bPow = Math.pow(10, db / 10) / (3 * bins);
       if (studioMode) {
         var wb = 2 * Math.PI * f / SR, cwb = Math.cos(wb), swb = Math.sin(wb), c2b = cwb * cwb - swb * swb, s2b = 2 * cwb * swb;
         var drb = 1 - nomResB * cwb - nomResC * c2b, dib = nomResB * swb + nomResC * s2b;
-        bPow *= nomResA2 / (drb * drb + dib * dib + 1e-18);
+        var nomMag2 = nomResA2 / (drb * drb + dib * dib + 1e-18);
+        if (fid > 0) {
+          var nomG = Math.sqrt(nomMag2);
+          var effNomG = nomG + fid * (1 - nomG);
+          bPow *= effNomG * effNomG;
+        } else {
+          bPow *= nomMag2;
+        }
       }
       power += bPow; // uniform white noise variance = 1/3
     }
@@ -4537,14 +4846,20 @@
     // instead of saturating at 70% noise, while breathier voices (~0.10) stay airy.
     // Under HNM mode, allow sufficient upper turbulence budget so high-frequency
     // harmonics fade smoothly into silky air without FM beating.
-    var effBr = studioMode ? Math.max(0.008, timbre.breath || 0) : (timbre.breath || 0);
+    var rawBrAir = typeof timbre.breath === 'number' && isFinite(timbre.breath) ? Math.max(0, timbre.breath) : 0;
+    var effBr = studioMode ? Math.max(0.008 * keepColor, rawBrAir) : rawBrAir;
     var brNorm = Math.min(1, Math.max(0, effBr) / 0.065);
     var fracOld = 0.64 * Math.pow(brNorm, 0.50);
     var fracNew = studioMode ? (0.15 + 0.36 * Math.pow(brNorm, 0.65)) : Math.max(0.26, 0.72 * Math.pow(brNorm, 0.45));
+    var baseFracOut = studioMode ? fracNew : (pb >= 1 ? fracNew : pb <= 0 ? fracOld : fracOld + (fracNew - fracOld) * pb);
+    if (fid > 0) {
+      var fracFid = Math.min(1.6, Math.pow(Math.max(0, effBr) / 0.10, 0.85));
+      baseFracOut = baseFracOut + fid * (fracFid - baseFracOut);
+    }
     var profile = NSG.validEffortProfile(timbre.effortProfile) ? timbre.effortProfile : NSG.defaultEffortProfile;
     return { eq: curve, power: power, profile: profile,
       kernels: null,
-      fraction: studioMode ? fracNew : (pb >= 1 ? fracNew : pb <= 0 ? fracOld : fracOld + (fracNew - fracOld) * pb),
+      fraction: baseFracOut,
       trimGain: studioMode ? Math.pow(10, -1.5 / 20) : (soften ? Math.pow(10, -3 / 20) : 1) };
   }
 
@@ -4556,7 +4871,8 @@
     var sb = smoothBlend === true ? 1 : smoothBlend === false ? 0 : (typeof smoothBlend === 'number' && isFinite(smoothBlend) ? Math.max(0, Math.min(1, smoothBlend)) : 0);
     var pb = perturbBlend === true ? 1 : perturbBlend === false ? 0 : (typeof perturbBlend === 'number' && isFinite(perturbBlend) ? Math.max(0, Math.min(1, perturbBlend)) : 0);
     var gate = (c.voicedHighGate || 0) * Math.max(0, 1 - (c.nmix || 0));
-    if (strength <= 0 || gate <= 1e-6 || c.av < 1e-6) {
+    var isUnified = !!(gl && gl.unifiedWideband);
+    if ((!isUnified && strength <= 0) || gate <= 1e-6 || c.av < 1e-6) {
       var hTop0 = 0;
       if (!src.highSilent) {
         for (var h0 = src.highStart; h0 < src.K; h0++) {
@@ -4569,6 +4885,92 @@
       src.nextHighStart = src.highAmp.length;
       src.nextHighSilent = true;
       src.airTarget = 0; src.airStep = -src.airAmp / HOP;
+      return;
+    }
+    if (isUnified) {
+      var tj = tractJoinGain(c.fb, gl, c.nmix || 0, studioMode);
+      var f6U = tj[0], gJoin = tj[1];
+      var kStartU = Math.min(src.K, Math.max(0, Math.floor(f6U / f0)));
+      while (kStartU > 0 && kStartU * f0 > f6U) kStartU--;
+      var hTopU = 0;
+      if (!src.highSilent) {
+        for (var kzu = src.highStart; kzu < kStartU; kzu++) {
+          src.highTarget[kzu] = 0;
+          if (src.highAmp[kzu] !== 0) { src.highStep[kzu] = -src.highAmp[kzu] / HOP; hTopU = kzu + 1; }
+          else src.highStep[kzu] = 0;
+        }
+        if (kStartU < src.highStart) src.highStart = kStartU;
+      } else {
+        src.highStart = kStartU;
+      }
+      src.nextHighStart = kStartU;
+      src.highSilent = false;
+      src.nextHighSilent = false;
+
+      var rdHighUni = c.rd !== undefined ? c.rd : 1.05;
+      var rdHighUu = Math.max(0, Math.min(1, (rdHighUni - 0.8) / 0.7));
+      var stHighCeilU = 0.42 - 0.16 * rdHighUu;
+      var stHighStartU = 5600 - 900 * rdHighUu;
+      for (var hu = kStartU; hu < src.K; hu++) {
+        var hzu = (hu + 1) * f0;
+        var uHi = Math.max(0, Math.min(1, (hzu - f6U) / 1400));
+        var wHi = uHi * uHi * (3 - 2 * uHi);
+        var topTaper = hzu <= 18000 ? 1 : hzu >= 20000 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * (hzu - 18000) / 2000);
+        var cohU = 1;
+        if (gl.hasHfCoh && gl.hfCoh) {
+          cohU = hfCohAt(gl.hfCoh, hzu);
+        } else if (studioMode) {
+          var legHi = 1;
+          if (hzu > stHighStartU) {
+            var xtSu = Math.min(1, (hzu - stHighStartU) / 4200);
+            legHi = 1 - (1 - stHighCeilU) * (xtSu * xtSu * (3 - 2 * xtSu));
+          }
+          if (hzu > 10500) {
+            var xtUu = Math.min(1, (hzu - 10500) / 4500);
+            legHi *= 1 - (xtUu * xtUu * (3 - 2 * xtUu));
+          }
+          cohU = legHi + (gl.fidelity || 0) * (0.88 - legHi);
+        }
+        var htU = gate * src.fullTarget[hu] * gJoin * Math.pow(Math.max(1, hzu / f6U), -0.5) * wHi * topTaper * cohU;
+        src.highTarget[hu] = htU;
+        var hstU = (htU - src.highAmp[hu]) / HOP;
+        src.highStep[hu] = hstU;
+        if (htU !== 0 || hstU !== 0 || src.highAmp[hu] !== 0) hTopU = Math.max(hTopU, hu + 1);
+      }
+      src.highActiveK = hTopU;
+
+      var airGainU = 0;
+      if (air && air.power > 1e-30) {
+        var twoPiOverSrU = 2 * Math.PI / SR;
+        var radAHiU = studioMode ? Math.exp(-2 * Math.PI * RAD_NOM_HZ / SR) : 0;
+        var radNum2HiU = (1 - radAHiU) * (1 - radAHiU), radDenBHiU = 1 + radAHiU * radAHiU, rad2AHiU = 2 * radAHiU;
+        var hasOutEqU = compensateEq && !!(gl && gl.out);
+        var kAp0 = Math.min(src.K, Math.floor(3200 / f0));
+        var apPow = 0;
+        for (var ka = kAp0; ka < src.K; ka++) {
+          var hza = (ka + 1) * f0;
+          if (hza >= 19500) break;
+          var hpUa = Math.max(0, Math.min(1, (hza - 3200) / 2200));
+          var hpWa = hpUa * hpUa * (3 - 2 * hpUa);
+          var topTa = hza <= 16500 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (hza - 16500) / 3000);
+          var aEnv = src.fullTarget[ka] * gJoin * Math.pow(Math.max(1, hza / f6U), -0.5) * hpWa * topTa;
+          var cohA = (gl.hasHfCoh && gl.hfCoh) ? hfCohAt(gl.hfCoh, hza) : Math.max(0.35, Math.min(1, 1 - 0.55 * air.fraction));
+          var apRatio = Math.max(0, 1 - cohA * cohA);
+          var cosVa = Math.cos(twoPiOverSrU * hza);
+          var radFa = studioMode ? radNum2HiU / Math.max(1e-9, radDenBHiU - rad2AHiU * cosVa) : 1;
+          var eqGa = hasOutEqU ? Math.exp(NSG.outEqDbAt(gl.out, hza) * LOG10_OVER_20) : 1;
+          apPow += aEnv * aEnv * apRatio * eqGa * eqGa * (2 - 2 * cosVa) * radFa;
+        }
+        var srcFilterU = gl;
+        if (!compensateEq && gl && gl.out) srcFilterU = Object.assign({}, gl, { out: null });
+        var effTiltU = pitchTiltAt(timbre, f0);
+        var bodyPowerU = chainPower(c.fb, f0, src.amps, effTiltU + (c.sourceTilt || 0), srcFilterU);
+        var breathBudget = Math.max(0, bodyPowerU) * Math.exp(-30 * LOG10_OVER_10) * air.fraction;
+        var targetPow = 0.5 * (apPow + (gl.hasHfCoh ? 0.25 * breathBudget : breathBudget));
+        airGainU = gate * Math.sqrt(targetPow / air.power) * air.trimGain;
+      }
+      src.airTarget = airGainU;
+      src.airStep = (airGainU - src.airAmp) / HOP;
       return;
     }
     var f6 = c.fb[5][0], power = 0, shapeOnlyPower = 0, refPower = 0;
@@ -4599,7 +5001,7 @@
     src.nextHighStart = kStart;
     src.highSilent = false;
     src.nextHighSilent = false;
-    var hasOutEq = compensateEq && Array.isArray(timbre.outEq);
+    var hasOutEq = compensateEq && !!(gl && gl.out);
     var twoPiOverSr = 2 * Math.PI / SR;
     var hnmStart = Math.max(5000, Math.min(6000, f6 * 0.86)), hnmSpan = 7500;
     var dw = twoPiOverSr * f0, wStart = dw * (kStart + 1);
@@ -4644,7 +5046,7 @@
       var aBase = src.fullTarget[k] * aShape;
       var a = aBase * coh;
       src.highTarget[k] = a;
-      var eq = hasOutEq ? Math.exp(NSG.outEqDbAt(timbre.outEq, hz) * LOG10_OVER_20) : 1;
+      var eq = hasOutEq ? Math.exp(NSG.outEqDbAt(gl.out, hz) * LOG10_OVER_20) : 1;
       var cosVal = legacyTrig ? Math.cos(twoPiOverSr * hz) : cwCur;
       if (!legacyTrig) {
         var nextCw = cwCur * cwStep - swCur * swStep;
@@ -4659,7 +5061,7 @@
       refPower += aRef * aRef * w;
     }
     var sourceFilter = gl;
-    if (!compensateEq && gl && gl.out) sourceFilter = { gl: gl.gl, eq: gl.eq, out: null };
+    if (!compensateEq && gl && gl.out) sourceFilter = Object.assign({}, gl, { out: null });
     var effTilt = pitchTiltAt(timbre, f0);
     var bodyPower = chainPower(c.fb, f0, src.amps, effTilt + (c.sourceTilt || 0), sourceFilter);
     var colour = Math.max(-5, Math.min(3, 3 * Math.log2(Math.max(200, c.fb[1][0]) / 1500)));
@@ -4809,14 +5211,17 @@
 
   /* 动态分频去齿音/防刺耳滤波器：互补一阶分频（>4.6kHz），无越限瞬态时增益恒为 1（零相位染色），
      仅在齿音或高次谐波瞬态相对中低频主体过冲时平滑压低 4.6kHz 以上频段（最多约 −6dB）。 */
-  function applyStudioDeEsser(pcm, sr) {
+  function applyStudioDeEsser(pcm, sr, fid) {
     var n = pcm.length;
     if (!n) return;
     var sq0 = 0;
     for (var k = 0; k < n; k++) sq0 += pcm[k] * pcm[k];
     var rms0 = Math.sqrt(sq0 / n);
     if (!(rms0 > 1e-9)) return;
-    var floorHi = 0.14 * rms0;
+    var f = fid > 0 ? Math.min(1, fid) : 0;
+    var floorHi = (0.14 + 0.08 * f) * rms0;
+    var threshScale = 0.58 + 0.85 * f;
+    var minGain = 0.72 + 0.18 * f;
     var aSplit = Math.exp(-2 * Math.PI * 5800 / sr);
     var aScLp = Math.exp(-2 * Math.PI * 10500 / sr);
     var aBody = Math.exp(-2 * Math.PI * 3000 / sr);
@@ -4838,20 +5243,20 @@
       var absLo = lpBody < 0 ? -lpBody : lpBody;
       envHi += (absHi - envHi) * (absHi > envHi ? attHi : relHi);
       envLo += (absLo - envLo) * (absLo > envLo ? attLo : relLo);
-      var thresh = 0.58 * envLo + floorHi;
+      var thresh = threshScale * envLo + floorHi;
       var tgtG = 1;
       if (envHi > thresh) {
         var over = envHi / thresh - 1;
         tgtG = 1 / (1 + 0.55 * over);
-        if (tgtG < 0.72) tgtG = 0.72;
+        if (tgtG < minGain) tgtG = minGain;
       }
       gCur += (tgtG - gCur) * (tgtG < gCur ? attG : relG);
       pcm[i] = x - (1 - gCur) * hi;
     }
   }
 
-  function finalizeVocalOut(out, mixGains, deEss) {
-    if (deEss) applyStudioDeEsser(out, SR);
+  function finalizeVocalOut(out, mixGains, deEss, fid) {
+    if (deEss) applyStudioDeEsser(out, SR, fid || 0);
     /* 电平：按 RMS 归一，不再按峰值。
        按峰值归一时，低音的谐波密、波峰因数大，高音的谐波稀、波峰因数小；
        同样“唱得多响”，峰值一样而 RMS 能差近 20dB——低音区整段被压低，
@@ -4945,12 +5350,16 @@
     opt = opt || {};
     var studio = modeB && !opt.rawSource && !NSG.LEGACY_SOUND && opt.studio !== false;
     studioMode = studio;
+    var fid = fidelityOf(timbre);
+    var hasHfCoh = !!hfCohOf(timbre);
+    var hasVocalEq = hasVocalEqOf(timbre);
     var research = HD && opt.modeBSource !== false && opt.hdResearch !== false;
     var refine = modeB && !opt.rawSource && !studio && opt.modeBRefinement !== false ? modeBRefinementOf(timbre) : null;
     var nasalRelease = !opt.rawSource && opt.modeBRefinement !== false && opt.modeBNasalRelease !== false;
     var balanceAspiration = modeB && !opt.rawSource && opt.modeBAspiration !== false;
     var highStrength = typeof timbre.modeBHigh === 'number' && isFinite(timbre.modeBHigh) ? Math.max(0, Math.min(1, timbre.modeBHigh)) : 0.4;
-    var voicedHigh = modeB && !opt.rawSource && opt.modeBVoicedHigh !== false && highStrength > 0;
+    var unifiedWideband = modeB && !opt.rawSource && opt.modeBVoicedHigh !== false && (hasHfCoh || fid > 0);
+    var voicedHigh = modeB && !opt.rawSource && opt.modeBVoicedHigh !== false && (highStrength > 0 || unifiedWideband);
     var wideband = modeB && opt.modeBTexture !== false;
     var perturbBlend = 0, smoothBlend = 0;
     if (modeB && !opt.rawSource) {
@@ -4967,31 +5376,43 @@
     }
     var aspAirMix = research ? (0.18 + (0.04 - 0.18) * smoothBlend) : 0;
     var tractJoin = voicedHigh && opt.modeBTractJoin !== false &&
-      NSG.formantsOf(NSG.PHONES.a, timbre).pairs[5][0] < 6150;
+      NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs[5][0] < 6150;
     var compensateHighEq = false;
-    if (modeB && !opt.rawSource) {
+    if (modeB && !opt.rawSource && !hasVocalEq) {
       var eqB = NSG.modeBOutputEqOf(timbre);
       compensateHighEq = !!eqB && !timbre.modeBOutEq;
-      if (eqB) timbre = Object.assign({}, timbre, { outEq: eqB });
+      if (eqB) {
+        timbre = Object.assign({}, timbre, { outEq: eqB });
+      } else if (Array.isArray(timbre.outEq) && timbre.outEq.length > 0 && timbre.outEq.length !== 64) {
+        var eq48 = timbre.outEq, anchor76 = NSG.outEqDbAt(eq48, 7600), eq64 = new Array(64);
+        for (var ei = 0; ei < 64; ei++) {
+          var ehz = 50 * Math.pow(400, ei / 63);
+          eq64[ei] = ehz <= 7600 ? NSG.outEqDbAt(eq48, ehz)
+            : Math.max(-40, Math.min(24, anchor76 - 6 * Math.log2(ehz / 7600)));
+        }
+        timbre = Object.assign({}, timbre, { outEq: eq64 });
+      }
     }
     var tm = NSG.TEMPO.map(score);
     var nasalTract = modeB && !opt.rawSource && opt.modeBNasalTract !== false && opt.modeBNasalTract !== 'off';
-    var organicAmt = opt.rawSource ? 0 : (studio && opt.organicMicroVar === undefined ? 0.45 : resolveOrganicMicroVar(opt));
+    var organicAmt = opt.rawSource ? 0 : (studio && opt.organicMicroVar === undefined ? 0.45 * (1 - 0.72 * fid) : resolveOrganicMicroVar(opt));
     var humanizeAmt = opt.rawSource ? 0 : (studio && opt.humanizeCore === undefined ? 0.78 : resolveHumanizeCore(opt));
     var sliceRange = Array.isArray(opt.sliceRange) && opt.sliceRange.length === 2 ? opt.sliceRange : null;
     var articMorphAmt = opt.rawSource ? 0 : (studio && opt.articMorph === undefined ? 0.65 : resolveArticMorph(timbre, opt));
-    var autoExpress = studio && !opt.rawSource && opt.autoExpress !== false;
+    var autoExpress = studio && !opt.rawSource && (opt.autoExpress === true || (opt.autoExpress !== false && fid < 0.5));
+    var openingAmt = !opt.rawSource && !NSG.LEGACY_SOUND
+      ? (opt.highVowelOpening !== undefined ? clampUnit(opt.highVowelOpening) : (Number.isFinite(timbre.highVowelOpening) ? Math.min(1, timbre.highVowelOpening) : 0)) : 0;
     var r0 = scoreToControl(score, timbre, tm, score.lang, research, balanceAspiration,
       !opt.rawSource && opt.modeBJapaneseFriction !== false,
       !opt.rawSource && opt.modeBJapaneseVoicedFriction !== false, nasalRelease, aspAirMix, nasalTract,
-      !opt.rawSource && !NSG.LEGACY_SOUND && Number.isFinite(timbre.highVowelOpening) ? Math.min(1, timbre.highVowelOpening) : 0,
+      openingAmt,
       organicAmt, humanizeAmt, sliceRange, articMorphAmt, autoExpress);
     return {
       r0: r0, timbre: timbre, research: research, refine: refine, nasalRelease: nasalRelease, studio: studio,
-      balanceAspiration: balanceAspiration, highStrength: highStrength, voicedHigh: voicedHigh,
+      balanceAspiration: balanceAspiration, highStrength: highStrength, voicedHigh: voicedHigh, unifiedWideband: unifiedWideband,
       wideband: wideband, perturbBlend: perturbBlend, smoothBlend: smoothBlend, aspAirMix: aspAirMix,
       tractJoin: tractJoin, compensateHighEq: compensateHighEq, nasalTract: nasalTract,
-      organicAmt: organicAmt, humanizeAmt: humanizeAmt
+      organicAmt: organicAmt, humanizeAmt: humanizeAmt, fidelity: fid
     };
   }
 
@@ -5056,6 +5477,8 @@
     timbre = prep.timbre;
     var research = prep.research, refine = prep.refine;
     var highStrength = prep.highStrength, voicedHigh = prep.voicedHigh, wideband = prep.wideband;
+    var unifiedWideband = !!prep.unifiedWideband;
+    var fid = prep.fidelity || 0, keepColor = 1 - fid, dampFid = 1 - 0.75 * fid;
     var perturbBlend = prep.perturbBlend, smoothBlend = prep.smoothBlend, aspAirMix = prep.aspAirMix;
     var tractJoin = prep.tractJoin, compensateHighEq = prep.compensateHighEq, nasalTract = prep.nasalTract;
     var organicAmt = prep.organicAmt, humanizeAmt = prep.humanizeAmt;
@@ -5073,17 +5496,28 @@
     var sliceTotal = ctrl.length * HOP;
     var studio = !!prep.studio;
     studioMode = studio;
+    var rawSrc = !!opt.rawSource;
+    var hasVocalEq = hasVocalEqOf(timbre);
+    var splitFric = !rawSrc && hasVocalEq && !refine;
+    var masterOutEq = hasVocalEq ? null : (Array.isArray(timbre.outEq) ? timbre.outEq : null);
+    var fgArr = fgainOf(timbre), hasFgain = !!fgArr;
+    var hfCohArr = hfCohOf(timbre), hasHfCoh = !!hfCohArr;
+    var noiseProf = noiseProfileOf(timbre);
+    var noiseLowGain = noiseProf.lowGain, noiseMidGain = noiseProf.midGain;
+    var hasShimmer = typeof timbre.shimmer === 'number' && isFinite(timbre.shimmer);
+    var shimmerVal = hasShimmer ? Math.max(0, Math.min(0.15, timbre.shimmer)) : -1;
     var useWasmVocal = !!(NSG.VOCAL_WASM && NSG.VOCAL_WASM.enabled && NSG.VOCAL_WASM.ready);
     var out = useWasmVocal ? null : new Float32Array(sliceTotal);
     var bodyStage = (!useWasmVocal && refine) ? new Float32Array(sliceTotal) : null;
-    var fricStage = (!useWasmVocal && refine) ? new Float32Array(sliceTotal) : null;
+    var fricStage = (!useWasmVocal && (refine || splitFric)) ? new Float32Array(sliceTotal) : null;
     var bodyMask = (!useWasmVocal && refine) ? new Float32Array(sliceTotal) : null;
     var bodyPrev = 0, fricPrev = 0, maskPrev = 0;
     var maskAlpha = 1 - Math.exp(-1 / (SR * 0.012));
-    var rawSrc = !!opt.rawSource;
 
     var res = useWasmVocal ? null : [];
     if (res) for (var i = 0; i < 6; i++) res.push(new Resonator(!studio));
+    var fgainRes = (!useWasmVocal && hasFgain && !rawSrc)
+      ? [new DynamicNotch(), new DynamicNotch(), new DynamicNotch(), new DynamicNotch()] : null;
     var nas = useWasmVocal ? null : (nasalTract ? new HiFiNasalBranch() : new NasalBranch());
     var nasScale = nasalScale(timbre), nasBwScale = Math.max(0.7, Math.min(1.5, timbre.bwScale || 1));
     var nPole = useWasmVocal ? null : new Resonator(), nZero = useWasmVocal ? null : new AntiResonator();
@@ -5104,15 +5538,15 @@
     }
     var frontCavity = wgProfile !== 'off' ? new FricativeFrontCavity(wgProfile) : null;
     var cavityCache = Object.create(null), cavityGain = 1, prevCavityGain = 1, prevCavity = 0;
-    var cavityEq = timbre.outEq;
-    if (frontCavity && refine) cavityEq = Array.from({ length: 64 }, function (_, i) {
+    var cavityEq = masterOutEq;
+    if (frontCavity && refine && masterOutEq) cavityEq = Array.from({ length: 64 }, function (_, i) {
       var hz = 50 * Math.pow(400, i / 63);
-      return NSG.outEqDbAt(timbre.outEq, hz) + refineDb(modeBSelectedD.friction, hz);
+      return NSG.outEqDbAt(masterOutEq, hz) + refineDb(modeBSelectedD.friction, hz);
     });
 
     var seedSalt = startFrame ? ((startFrame * 2654435761) >>> 0) : 0;
     var src = useWasmVocal ? null : makeSource(timbre, wideband, organicAmt, humanizeAmt, seedSalt);
-    var useOrganic = organicAmt > 0;
+    var useOrganic = organicAmt > 0 || shimmerVal > 0;
     var useHumanize = humanizeAmt > 0;
     var orgCycleRnd = (!useWasmVocal && useOrganic) ? mulberry32((0x94d049bb ^ seedSalt) >>> 0) : null;
     var orgCycleAlpha = 1 - Math.exp(-1 / (SR * 0.0015));
@@ -5129,12 +5563,13 @@
     var hpcShelf = (!useWasmVocal && !rawSrc && studio) ? new DynamicShelf() : null;
     var phaseDisp = (!useWasmVocal && !rawSrc && studio) ? new AllPassDispersion(SR) : null;
     var pharynxNotch = null;
-    var humPfRef = (useHumanize || studio) ? NSG.formantsOf(NSG.PHONES.a, timbre).pairs[5][0] : 5200;
+    var humPfRef = (useHumanize || studio) ? NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs[5][0] : 5200;
     var fryParity = 0, fryGainCur = 1, fryGainTgt = 1, fryAlpha = 1 - Math.exp(-1 / (SR * 0.0012));
     var prevRd = 1.05, prevOq = 0.65, prevTa = 0.04;
     var velvetRem = 0, velvetPos = 0, velvetSign = 1, velvetLen = 5, airApZ = 0;
-    var effBreath = studio ? Math.max(0.008, timbre.breath || 0) : (timbre.breath || 0);
-    var air = voicedHigh && wideband && effBreath > 0 ?
+    var rawBrRender = typeof timbre.breath === 'number' && isFinite(timbre.breath) ? Math.max(0, timbre.breath) : 0;
+    var effBreath = studio ? Math.max(0.008 * keepColor, rawBrRender) : rawBrRender;
+    var air = voicedHigh && wideband && (effBreath > 0 || hasHfCoh) ?
       makeVoicedAir(timbre, compensateHighEq, opt.modeBAirSoftness !== false, refine, tractJoin, smoothBlend, perturbBlend) : null;
     if (air && !studio && ctrl.some(function (c) { return c.effort; })) {
       air.kernels = [effortAirKernel(air.profile, 0, air.eq), effortAirKernel(air.profile, 4, air.eq)];
@@ -5145,8 +5580,8 @@
     // Piriform fossa anti-resonance (~4.2-5.4 kHz spectral dip) for HiFi voices
     // that lack an extracted speaker outEq (which already encodes recording dips).
     var piriform = null;
-    if (modeB && !opt.rawSource && opt.modeBPiriform !== false && !studio && !Array.isArray(timbre.outEq)) {
-      var pfRef = NSG.formantsOf(NSG.PHONES.a, timbre).pairs[5][0];
+    if (modeB && !opt.rawSource && opt.modeBPiriform !== false && !studio && !hasVocalEq && !Array.isArray(timbre.outEq)) {
+      var pfRef = NSG.formantsOf(NSG.PHONES.a, timbre, SR).pairs[5][0];
       var pfHz = Math.max(4200, Math.min(5400, 4650 * Math.pow(pfRef / 5200, 0.35)));
       var pfA = Math.pow(10, -4.5 / 40), pfW = 2 * Math.PI * pfHz / SR;
       var pfAl = Math.sin(pfW) / (2 * 4.2), pfC = -2 * Math.cos(pfW), pfA0 = 1 + pfAl / pfA;
@@ -5165,7 +5600,7 @@
        输出与加这个参数之前逐字节相同。 */
     var jit = timbre.jitter || 0;
     var jrnd = jit > 0 ? mulberry32((0x5bf03635 ^ seedSalt) >>> 0) : null;
-    var gl = NSG.sourceFilterOf(timbre);
+    var gl = voiceFilterOf(timbre, unifiedWideband);
     var hfY = 0, radPrev = 0, radY = 0, fricRadPrev = 0, fricRadY = 0, lastF0 = -1;
     var fricRadCoef = Math.exp(-2 * Math.PI * (studio ? 13000 : 6800) / SR);
     var brLp1 = 0, brLp2 = 0, breathLpCoef = Math.exp(-2 * Math.PI * (studio ? 5600 : 3400) / SR), breathGate = 0, aBrGate = 1 - Math.exp(-1 / (SR * 0.003));
@@ -5186,7 +5621,7 @@
     var tractSoft1 = 0, tractSoft2 = 0, tnSoftCoef = 0, lastTnLpHz = 0;
     var frictionCache = Object.create(null), frictionReference = 1;
     if (modeB && !rawSrc) {
-      var refPairs = NSG.formantsOf(NSG.PHONES.a, timbre).pairs;
+      var refPairs = NSG.formantsOf(NSG.PHONES.a, timbre, 16000).pairs;
       var oldRef = chainPower(refPairs, 220, timbre.harm || NSG.defaultHarm(), timbre.tiltDb || 0, gl, null, 16000);
       frictionReference = oldRef > 1e-12 ? refPower(timbre) / oldRef : 1;
     }
@@ -5276,8 +5711,8 @@
             var wJaFc = Math.round(wFricHz / 25) * 25, wJaBw = Math.round(wFricBw / 25) * 25;
             var wJaKey = wfKey + ':' + wJaFc + ':' + wJaBw, wJaGain = frictionCache[wJaKey];
             if (wJaGain === undefined) {
-              wJaGain = Math.sqrt(frictionPower(wfc, wbw, consonantSoftness, SR, timbre.outEq) /
-                Math.max(1e-18, frictionPower(wJaFc, wJaBw, consonantSoftness, SR, timbre.outEq)));
+              wJaGain = Math.sqrt(frictionPower(wfc, wbw, consonantSoftness, SR, masterOutEq) /
+                Math.max(1e-18, frictionPower(wJaFc, wJaBw, consonantSoftness, SR, masterOutEq)));
               frictionCache[wJaKey] = wJaGain = Math.max(0.25, Math.min(studio ? 8 : 4, wJaGain));
             }
             wcFric *= wJaGain;
@@ -5336,9 +5771,10 @@
         prevAmpW = wcAv;
         prevCavW = wc.frontCavity || 0;
       }
-      var glObj = gl ? ('gl' in gl ? gl.gl : gl) : null;
-      var srcEqArr = gl && 'eq' in gl ? gl.eq : null;
-      var outEqArr = Array.isArray(timbre.outEq) ? timbre.outEq : null;
+      var glObj = gl ? gl.gl : null;
+      var srcEqArr = gl ? gl.eq : null;
+      var outEqArr = masterOutEq;
+      var vocalEqArr = splitFric ? timbre.vocalEq : null;
       var harmArr = timbre.harm || NSG.defaultHarm();
       var tailDbW = gl && gl.tailDb !== undefined ? gl.tailDb : TAIL_DB_OCT;
       var flags = (HD ? 1 : 0) | (modeB ? 2 : 0) | (rawSrc ? 4 : 0) | (research ? 8 : 0) |
@@ -5346,9 +5782,10 @@
         (compensateHighEq ? 256 : 0) | (nasalTract ? 512 : 0) | (useOrganic ? 1024 : 0) |
         (useHumanize ? 2048 : 0) | (frontCavity ? 4096 : 0) | (air ? 8192 : 0) |
         (piriform ? 16384 : 0) | (NSG.LEGACY_SOUND ? 32768 : 0) | (glObj ? 65536 : 0) |
-        (srcEqArr ? 131072 : 0) | (outEqArr ? 262144 : 0) | (studio ? 524288 : 0);
+        (srcEqArr ? 131072 : 0) | (outEqArr ? 262144 : 0) | (studio ? 524288 : 0) |
+        (splitFric ? 1048576 : 0) | (hasFgain ? 2097152 : 0) | (hasHfCoh ? 4194304 : 0) | (unifiedWideband ? 8388608 : 0);
       var lfTabW = useHumanize ? getLfTable() : null;
-      var cfg = new Float64Array(73);
+      var cfg = new Float64Array(86);
       if (air && air.kernels) { cfg.set(air.kernels[0], 45); cfg.set(air.kernels[1], 58); }
       cfg.set(air ? air.profile : NSG.defaultEffortProfile, 37);
       cfg[0] = SR; cfg[1] = HOP; cfg[2] = flags >>> 0; cfg[3] = seedSalt >>> 0;
@@ -5365,20 +5802,26 @@
       cfg[33] = outEqArr ? outEqArr.length : 0; cfg[34] = air && air.eq ? air.eq.length : 0;
       cfg[35] = harmArr.length; cfg[36] = sliceTotal;
       cfg[71] = effBreath; cfg[72] = jit;
-      var wasmOut = NSG.VOCAL_WASM.render(cfg, harmArr, srcEqArr, outEqArr, air ? air.eq : null, lfTabW, frames, ctrl.length);
+      cfg[73] = fid; cfg[74] = gl.baseRd; cfg[75] = gl.glottalTiltDbOct;
+      if (fgArr) { cfg[76] = fgArr[0]; cfg[77] = fgArr[1]; cfg[78] = fgArr[2]; cfg[79] = fgArr[3]; }
+      cfg[80] = shimmerVal; cfg[81] = noiseLowGain; cfg[82] = noiseMidGain;
+      cfg[83] = vocalEqArr ? vocalEqArr.length : 0; cfg[84] = gl.hasBaseRd ? 1 : 0; cfg[85] = 0;
+      var wasmOut = NSG.VOCAL_WASM.render(cfg, harmArr, srcEqArr, outEqArr, air ? air.eq : null, lfTabW, frames, ctrl.length, vocalEqArr, hfCohArr);
       if (wasmOut) {
         if (sliceRange) {
           return {
             offset: sampleOffset, pcm: wasmOut, total: Math.max(r0.total, sampleOffset + sliceTotal),
-            sr: SR, startFrame: startFrame, endFrame: endFrame, mixGains: extractMixGains(ctrl)
+            sr: SR, startFrame: startFrame, endFrame: endFrame, mixGains: extractMixGains(ctrl), fidelity: fid
           };
         }
-        return finalizeVocalOut(wasmOut, extractMixGains(ctrl), studio && !rawSrc);
+        return finalizeVocalOut(wasmOut, extractMixGains(ctrl), studio && !rawSrc, fid);
       }
       // Fallback to JS path if WASM render returned null
       out = new Float32Array(sliceTotal);
       if (refine) { bodyStage = new Float32Array(sliceTotal); fricStage = new Float32Array(sliceTotal); bodyMask = new Float32Array(sliceTotal); }
+      else if (splitFric) { fricStage = new Float32Array(sliceTotal); }
       res = []; for (var ri = 0; ri < 6; ri++) res.push(new Resonator(!studio));
+      if (hasFgain && !rawSrc) fgainRes = [new DynamicNotch(), new DynamicNotch(), new DynamicNotch(), new DynamicNotch()];
       nas = nasalTract ? new HiFiNasalBranch() : new NasalBranch();
       nPole = new Resonator(); nZero = new AntiResonator();
       fricRes = new Resonator(); fricHp = new Resonator();
@@ -5400,15 +5843,22 @@
       var fb = c.fb;
       var first = fr === 0;
       if (useHumanize) {
-        res[0].setDamped(fb[0][0], fb[0][1], humanizeAmt, first, studio ? 0.035 : 0, 1);
+        res[0].setDamped(fb[0][0], fb[0][1], humanizeAmt * dampFid, first, studio ? 0.035 * keepColor : 0, 1);
         if (studio) {
-          res[1].setDamped(fb[1][0], fb[1][1], humanizeAmt, first, 0, 0.45);
+          res[1].setDamped(fb[1][0], fb[1][1], humanizeAmt * dampFid, first, 0, 0.45);
           for (var r = 2; r < 6; r++) res[r].set(fb[r][0], fb[r][1], first);
         } else {
           for (var rb = 1; rb < 6; rb++) res[rb].set(fb[rb][0], fb[rb][1], first);
         }
       } else {
         for (var r0i = 0; r0i < 6; r0i++) res[r0i].set(fb[r0i][0], fb[r0i][1], first);
+      }
+      if (fgainRes) {
+        var fgScaleFr = 1 - 0.5 * (c.nmix || 0);
+        for (var fgm2 = 0; fgm2 < 4; fgm2++) {
+          var qfg = Math.max(1.2, Math.min(5.5, fb[fgm2][0] / (2.2 * Math.max(30, fb[fgm2][1]))));
+          fgainRes[fgm2].set(fb[fgm2][0], qfg, fgArr[fgm2] * fgScaleFr, first);
+        }
       }
       var cRd = useHumanize && c.rd !== undefined ? c.rd : 1.05;
       var cOq = useHumanize && c.oq !== undefined ? c.oq : 0.65;
@@ -5419,15 +5869,15 @@
         var subOpenSt = Math.max(0, Math.min(1, (cRd - 0.65) / 1.5));
         if (subNotch) {
           var sub1Hz = Math.max(460, Math.min(820, 600 * nasScale));
-          subNotch.set(sub1Hz, 4.2, -(1.3 + 2.2 * subOpenSt) * humanizeAmt, first);
+          subNotch.set(sub1Hz, 4.2, -(1.3 + 2.2 * subOpenSt) * humanizeAmt * keepColor, first);
         }
         if (subNotch2) {
           var sub2Hz = Math.max(1080, Math.min(1620, 1280 * Math.pow(nasScale, 0.78)));
-          subNotch2.set(sub2Hz, 5.2, -(0.9 + 1.4 * subOpenSt) * humanizeAmt, first);
+          subNotch2.set(sub2Hz, 5.2, -(0.9 + 1.4 * subOpenSt) * humanizeAmt * keepColor, first);
         }
         if (pharynxNotch) {
           var pxStHz = Math.max(4200, Math.min(5250, 4750 * Math.pow(humPfRef / 5200, 0.42) + 0.08 * (fb[0][0] - 500) - 0.05 * (fb[1][0] - 1500)));
-          pharynxNotch.set(pxStHz, 5.0, -2.4 * (0.45 + 0.55 * humanizeAmt), first);
+          pharynxNotch.set(pxStHz, 5.0, -2.4 * (0.45 + 0.55 * humanizeAmt) * keepColor, first);
         }
         if (hpcShelf) hpcShelf.set(fb[5][0], first);
         if (airFormRes) {
@@ -5442,11 +5892,11 @@
         if (subNotch) {
           var subHz = Math.max(900, Math.min(2200, 1340 * nasScale));
           var subOpen = Math.max(0, Math.min(1, (cRd - 0.65) / 1.5));
-          subNotch.set(subHz, 5.5, -(1.6 + 1.9 * subOpen) * humanizeAmt, first);
+          subNotch.set(subHz, 5.5, -(1.6 + 1.9 * subOpen) * humanizeAmt * keepColor, first);
         }
         if (pharynxNotch) {
           var pxHz = Math.max(4100, Math.min(5400, 4680 * Math.pow(humPfRef / 5200, 0.35) + 0.08 * (fb[0][0] - 500)));
-          pharynxNotch.set(pxHz, 4.5, -2.2 * humanizeAmt, first);
+          pharynxNotch.set(pxHz, 4.5, -2.2 * humanizeAmt * keepColor, first);
         }
       }
       var cAbd = studio ? (c.abduct || 0) : 0;
@@ -5539,8 +5989,8 @@
           if (jaGain === undefined) {
             // Redistribute the existing friction power, including the singer's
             // output EQ and chosen consonant softening; no extra noise layer.
-            jaGain = Math.sqrt(frictionPower(fc, bw, consonantSoftness, SR, timbre.outEq) /
-              Math.max(1e-18, frictionPower(jaFc, jaBw, consonantSoftness, SR, timbre.outEq)));
+            jaGain = Math.sqrt(frictionPower(fc, bw, consonantSoftness, SR, masterOutEq) /
+              Math.max(1e-18, frictionPower(jaFc, jaBw, consonantSoftness, SR, masterOutEq)));
             frictionCache[jaKey] = jaGain = Math.max(0.25, Math.min(studio ? 8 : 4, jaGain));
           }
           cFric *= jaGain;
@@ -5570,7 +6020,8 @@
       if (lastF0 < 0) lastF0 = f0;
       var orgFrameGate = useOrganic ? (c.organicGate || 0) : 0;
       var cOrgAir = useOrganic && c.organicAirMod !== undefined ? c.organicAirMod : 1;
-      setHarmonics(src, f0, (timbre.pitchTilt ? pitchTiltAt(timbre, f0) : tiltDb) + (c.sourceTilt || 0), gl, smoothBlend > 0 ? c.fb[5][0] : 0, smoothBlend, organicAmt, orgFrameGate, humanizeAmt, cRd, first);
+      var f6Join = Math.max(Math.max(2500, fb[4][0]) + 300, fb[5][0]);
+      setHarmonics(src, f0, (timbre.pitchTilt ? pitchTiltAt(timbre, f0) : tiltDb) + (c.sourceTilt || 0), gl, f6Join, smoothBlend > 0 ? c.fb[5][0] : 0, smoothBlend, organicAmt, orgFrameGate, humanizeAmt, cRd, first);
       if (voicedHigh) setVoicedHigh(src, f0, c, timbre, gl, highStrength, compensateHighEq, wideband, air, refine, tractJoin, smoothBlend, perturbBlend);
 
       var phaseCycles = 0;
@@ -5610,7 +6061,28 @@
         if (gciWrap && !skipHarmonics) {
           if (useOrganic) {
             var ogEff = organicAmt * orgFrameGate;
-            if (studio) {
+            if (shimmerVal >= 0) {
+              var shimGate = organicAmt > 0 ? orgFrameGate : (cAv > 1e-3 ? 1 : 0);
+              var shimDepth = shimmerVal * shimGate;
+              if (studio) {
+                var gciJitDepthS = 0.0018 * ogEff + (jit > 0 ? jit : 0);
+                if (ogEff > 1e-5 || gciJitDepthS > 1e-6 || shimDepth > 1e-6) {
+                  var gShimStS = (orgCycleRnd() + orgCycleRnd() + orgCycleRnd() - 1.5) * 2;
+                  var gJitStS = (orgCycleRnd() + orgCycleRnd() + orgCycleRnd() - 1.5) * 2;
+                  orgShimTgt = Math.max(0.75, Math.min(1.25, 1 + shimDepth * gShimStS));
+                  orgJitTgt = Math.max(0.985, Math.min(1.015, 1 + gciJitDepthS * gJitStS));
+                } else {
+                  orgShimTgt = 1; orgJitTgt = 1;
+                }
+              } else if (ogEff > 1e-5 || shimDepth > 1e-6) {
+                var gShimS = (orgCycleRnd() + orgCycleRnd() + orgCycleRnd() - 1.5) * 2;
+                var gJitS = (orgCycleRnd() + orgCycleRnd() + orgCycleRnd() - 1.5) * 2;
+                orgShimTgt = Math.max(0.75, Math.min(1.25, 1 + shimDepth * gShimS));
+                orgJitTgt = Math.max(0.99, Math.min(1.01, 1 + 0.0022 * ogEff * gJitS));
+              } else {
+                orgShimTgt = 1; orgJitTgt = 1;
+              }
+            } else if (studio) {
               var gciJitDepth = 0.0018 * ogEff + (jit > 0 ? jit * 1.0 : 0);
               if (ogEff > 1e-5 || gciJitDepth > 1e-6) {
                 var gShimSt = (orgCycleRnd() + orgCycleRnd() + orgCycleRnd() - 1.5) * 2;
@@ -5860,15 +6332,15 @@
             midHp = (1 - midHpCoef) * midLp + midHpCoef * midHp;
             var midBandSt = (midLp - midHp) * midNorm;
             var turbMod = 0.62 + 0.45 * openGate;
-            s += midBandSt * cStTurbGain * (0.35 + 0.65 * Math.min(1, amp)) * turbMod;
+            s += midBandSt * noiseMidGain * cStTurbGain * (0.35 + 0.65 * Math.min(1, amp)) * turbMod;
           }
-          s += aspColour * 1.41 * asp * 0.55 * cStAspGate * aspMod;
+          s += aspColour * noiseLowGain * 1.41 * asp * 0.55 * cStAspGate * aspMod;
         } else {
           if (useHumanize && !skipHarmonics) {
             var lfAspMod = (0.35 + 1.25 * openGate) * 0.92;
             aspMod += (lfAspMod - aspMod) * humanizeAmt * Math.min(1, amp);
           }
-          s += aspColour * 1.41 * asp * 0.6 * aspMod;
+          s += aspColour * noiseLowGain * 1.41 * asp * 0.6 * aspMod;
           if (useHumanize && !skipHarmonics) {
             // Mid-high glottal turbulence (1.6-4.8 kHz) pulsed with LF open phase
             // and sculpted by the vocal tract formants (F2-F4).
@@ -5878,11 +6350,11 @@
             var midBand = (midLp - midHp) * midNorm;
             var flowMod = (0.28 + 1.38 * openGate) * 0.92;
             var turbLevel = humanizeAmt * (0.015 + 0.052 * Math.max(0, rdCur - 0.85)) * (0.35 + 0.65 * Math.min(1, amp));
-            s += midBand * turbLevel * flowMod;
+            s += midBand * noiseMidGain * turbLevel * flowMod;
           }
         }
         hfY = (1 - bcoef) * s + bcoef * hfY;
-        s = hfY;
+        s = (studio && fid > 0) ? (hfY + fid * (s - hfY)) : hfY;
 
         var y = s * amp;
         var nasalInput = y;
@@ -5920,6 +6392,9 @@
             for (var r2 = 2; r2 < 6; r2++) y = res[r2].run(y);
           } else {
             for (var r2b = 1; r2b < 6; r2b++) y = res[r2b].run(y);
+          }
+          if (fgainRes) {
+            for (var fgi2 = 0; fgi2 < 4; fgi2++) y = fgainRes[fgi2].run(y);
           }
           if (hpcShelf) y = hpcShelf.run(y);
           var yn = nZero.run(nPole.run(y));
@@ -6024,7 +6499,19 @@
           var fuY = fuB0 * fricRadOut + fuB1 * fuX1 + fuB2 * fuX2 - fuA1 * fuY1 - fuA2 * fuY2;
           fuX2 = fuX1; fuX1 = fricRadOut; fuY2 = fuY1; fuY1 = fuY;
           fricRadOut = fuY;
-          out[idx] = radY + fricRadOut;
+          if (splitFric) {
+            out[idx] = radY;
+            fricStage[idx] = fricRadOut;
+          } else {
+            out[idx] = radY + fricRadOut;
+          }
+        } else if (splitFric) {
+          var radDiffS = y - radPrev;
+          radPrev = y;
+          var fricRad0 = friction - fricRadPrev;
+          fricRadPrev = friction;
+          out[idx] = radDiffS;
+          fricStage[idx] = fricRad0;
         } else {
           y += friction;
           var radDiff0 = y - radPrev;
@@ -6086,10 +6573,12 @@
             airSample = airNoise() * 2 - 1;
           }
           if (studio && airFormRes) {
-            airSample = airFormRes.run(airSample);
-            airLp1 = (1 - airLpCoef) * airSample + airLpCoef * airLp1;
+            var rawAirS = airSample;
+            var shapedAir = airFormRes.run(rawAirS);
+            airLp1 = (1 - airLpCoef) * shapedAir + airLpCoef * airLp1;
             airLp2 = (1 - airLpCoef) * airLp1 + airLpCoef * airLp2;
-            airSample = airLp2;
+            shapedAir = airLp2;
+            airSample = fid > 0 ? (shapedAir + fid * (rawAirS - shapedAir)) : shapedAir;
           }
           upperAir[idx] = airSample * src.airAmp * 0.30 * amp * airMod * (useOrganic ? (prevOrgAir + (cOrgAir - prevOrgAir) * mix) : 1);
         }
@@ -6136,7 +6625,10 @@
       if (frontCavity) { prevCavity = c.frontCavity; prevCavityGain = cavityGain; frontCavity.snap(); }
     }
 
-    if (modeBDelay) { out.copyWithin(0, 6); out.fill(0, out.length - 6); }
+    if (modeBDelay) {
+      out.copyWithin(0, 6); out.fill(0, out.length - 6);
+      if (splitFric) { fricStage.copyWithin(0, 6); fricStage.fill(0, fricStage.length - 6); }
+    }
     if (refine) {
       [bodyStage, fricStage, bodyMask].forEach(function (stage) {
         stage.copyWithin(0, 6); stage.fill(0, stage.length - 6);
@@ -6163,14 +6655,19 @@
       shapeEffortAir(upperAir, ctrl, air.kernels);
       for (var ua = 0; ua < out.length; ua++) out[ua] += upperAir[ua];
     }
-    if (!rawSrc && Array.isArray(timbre.outEq)) NSG.DSP.applyOutEq(out, timbre.outEq);
+    if (splitFric) {
+      NSG.DSP.applyOutEq(out, timbre.vocalEq);
+      for (var vfi = 0; vfi < out.length; vfi++) out[vfi] += fricStage[vfi];
+    } else if (!rawSrc && Array.isArray(masterOutEq)) {
+      NSG.DSP.applyOutEq(out, masterOutEq);
+    }
     if (sliceRange) {
       return {
         offset: sampleOffset, pcm: out, total: Math.max(r0.total, sampleOffset + sliceTotal),
-        sr: SR, startFrame: startFrame, endFrame: endFrame, mixGains: extractMixGains(ctrl)
+        sr: SR, startFrame: startFrame, endFrame: endFrame, mixGains: extractMixGains(ctrl), fidelity: fid
       };
     }
-    return finalizeVocalOut(out, extractMixGains(ctrl), studio && !rawSrc);
+    return finalizeVocalOut(out, extractMixGains(ctrl), studio && !rawSrc, fid);
   }
 
   function trackRenderScore(score, trk) {
@@ -6320,14 +6817,16 @@
       fullMix = new Float32Array(Math.ceil(finalTotal / HOP));
       fullMix.fill(1);
     }
+    var sliceFid = 0;
     for (var i = 0; i < chunks.length; i++) {
       var ch = chunks[i];
       if (!ch) continue;
+      if (ch.fidelity > sliceFid) sliceFid = ch.fidelity;
       if (ch.pcm && ch.pcm.length) full.set(ch.pcm, ch.offset || 0);
       if (fullMix && ch.mixGains && ch.mixGains.length) fullMix.set(ch.mixGains, ch.startFrame || 0);
     }
     var useDeEss = modeB && !NSG.LEGACY_SOUND && (!opt || (!opt.rawSource && opt.studio !== false));
-    return finalizeVocalOut(full, fullMix, useDeEss);
+    return finalizeVocalOut(full, fullMix, useDeEss, sliceFid);
   };
   NSG.DSP.limitLookahead = limitLookahead;
   NSG.DSP.mixVocalTracks = mixVocalItems;
@@ -6365,12 +6864,7 @@
 
   /* 供自测/调试读取控制帧（不改任何状态） */
   NSG.DSP.controlFrames = function (score, timbre, opt) {
-    studioMode = modeB && !(opt && opt.rawSource) && !NSG.LEGACY_SOUND && !(opt && opt.studio === false);
-    var opening = (opt && opt.highVowelOpening !== undefined) ? opt.highVowelOpening
-      : (!NSG.LEGACY_SOUND && timbre && Number.isFinite(timbre.highVowelOpening) ? Math.min(1, timbre.highVowelOpening) : 0);
-    return scoreToControl(score, timbre, NSG.TEMPO.map(score), score.lang, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined, opening, undefined, undefined,
-      undefined, resolveArticMorph(timbre, opt), !(opt && opt.autoExpress === false));
+    return buildVocalControl(score, timbre || NSG.defaultTimbre(), opt).r0;
   };
 
   // The panel uses the same scheduler as rendering, without generating control frames or PCM.

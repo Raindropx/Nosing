@@ -14,7 +14,7 @@ use crate::harmonics::{
 };
 
 pub const FRAME_STRIDE: usize = 46;
-pub const CONFIG_LEN: usize = 73;
+pub const CONFIG_LEN: usize = 86;
 
 pub struct EqCacheEntry {
     pub key: Vec<u64>,
@@ -31,6 +31,8 @@ pub struct VocalEngine {
     pub source_eq_buf: Vec<f64>,
     pub out_eq_buf: Vec<f64>,
     pub air_eq_buf: Vec<f64>,
+    pub vocal_eq_buf: Vec<f64>,
+    pub hf_coh_buf: Vec<f64>,
     pub lf_phase_buf: Vec<f64>,
     pub lf_mag_buf: Vec<f64>,
     pub frames_buf: Vec<f64>,
@@ -61,6 +63,8 @@ impl VocalEngine {
             source_eq_buf: vec![0.0; 32],
             out_eq_buf: vec![0.0; 64],
             air_eq_buf: vec![0.0; 64],
+            vocal_eq_buf: vec![0.0; 64],
+            hf_coh_buf: vec![1.0; 16],
             lf_phase_buf: Vec::new(),
             lf_mag_buf: Vec::new(),
             frames_buf: Vec::new(),
@@ -132,10 +136,27 @@ impl VocalEngine {
         let has_source_eq = (flags & 131072) != 0;
         let has_out_eq = (flags & 262144) != 0;
         let studio = (flags & 524288) != 0;
+        let has_vocal_eq = (flags & (1 << 20)) != 0;
+        let has_fgain = (flags & (1 << 21)) != 0;
+        let has_hf_coh = (flags & (1 << 22)) != 0;
+        let unified_wideband_flag = (flags & (1 << 23)) != 0;
 
         let kernels: [f64; 26] = cfg[45..71].try_into().unwrap();
         let eff_breath = cfg[71];
         let jit = cfg[72];
+        let fidelity = cfg[73].clamp(0.0, 1.0);
+        let base_rd = cfg[74];
+        let glottal_tilt_db_oct = cfg[75];
+        let fgain: [f64; 4] = [cfg[76], cfg[77], cfg[78], cfg[79]];
+        let shimmer_cfg = cfg[80];
+        let noise_low_gain = if cfg[81] > 0.0 { cfg[81] } else { 1.0 };
+        let noise_mid_gain = if cfg[82] > 0.0 { cfg[82] } else { 1.0 };
+        let vocal_eq_len = cfg[83] as usize;
+        let has_base_rd = cfg[84] > 0.5;
+        let unified_wideband = unified_wideband_flag && voiced_high && mode_b && !raw_src;
+        let split_fric = !raw_src && has_vocal_eq && vocal_eq_len > 0;
+        let keep_color = 1.0 - fidelity;
+        let damp_fid = 1.0 - 0.75 * fidelity;
         let seed_salt = cfg[3] as u32;
         let nas_scale = cfg[4];
         let nas_bw_scale = cfg[5];
@@ -180,6 +201,9 @@ impl VocalEngine {
             self.fric_stage.resize(slice_total, 0.0);
             self.body_mask.clear();
             self.body_mask.resize(slice_total, 0.0);
+        } else if split_fric {
+            self.fric_stage.clear();
+            self.fric_stage.resize(slice_total, 0.0);
         }
         if has_upper_air {
             self.upper_air.clear();
@@ -194,11 +218,26 @@ impl VocalEngine {
         let source_fade = if hd { 1000.0 } else { 400.0 };
         let band_limit = source_top - source_fade;
 
+        let gl_eq_slice = if split_fric {
+            &self.vocal_eq_buf[..vocal_eq_len.min(64)]
+        } else {
+            &self.out_eq_buf[..out_eq_len.min(64)]
+        };
         let gl = GlottalParams::new(
             sr, has_gl, gl_f, gl_bw, gl_db,
             has_source_eq, &self.source_eq_buf,
-            has_out_eq, &self.out_eq_buf[..out_eq_len.min(64)],
+            if split_fric { true } else { has_out_eq }, gl_eq_slice,
             tail_db,
+            &self.harm_buf[..harm_len],
+            fidelity,
+            glottal_tilt_db_oct,
+            has_base_rd,
+            base_rd,
+            has_fgain,
+            fgain,
+            has_hf_coh,
+            &self.hf_coh_buf,
+            unified_wideband,
         );
 
         let lf_table = if use_humanize && lf_nrd >= 2 && lf_nh >= 1
@@ -253,6 +292,16 @@ impl VocalEngine {
         let mut last_shock_bw = 1200.0_f64;
         let mut front_cavity = if has_front_cavity {
             Some(FricativeFrontCavity::new(front_cavity_amount))
+        } else {
+            None
+        };
+        let mut fgain_res = if has_fgain && !raw_src {
+            Some([
+                DynamicNotch::new(),
+                DynamicNotch::new(),
+                DynamicNotch::new(),
+                DynamicNotch::new(),
+            ])
         } else {
             None
         };
@@ -450,9 +499,9 @@ impl VocalEngine {
 
             let first = fr == 0;
             if use_humanize {
-                res[0].set_damped(&rc, pairs[0].0, pairs[0].1, humanize_amt, first, if studio { 0.035 } else { 0.0 }, 1.0);
+                res[0].set_damped(&rc, pairs[0].0, pairs[0].1, humanize_amt * damp_fid, first, if studio { 0.035 * keep_color } else { 0.0 }, 1.0);
                 if studio {
-                    res[1].set_damped(&rc, pairs[1].0, pairs[1].1, humanize_amt, first, 0.0, 0.45);
+                    res[1].set_damped(&rc, pairs[1].0, pairs[1].1, humanize_amt * damp_fid, first, 0.0, 0.45);
                     for r in 2..6 {
                         res[r].set(&rc, pairs[r].0, pairs[r].1, first);
                     }
@@ -466,6 +515,13 @@ impl VocalEngine {
                     res[r].set(&rc, pairs[r].0, pairs[r].1, first);
                 }
             }
+            if let Some(ref mut fgr) = fgain_res {
+                let fg_scale = 1.0 - 0.5 * n_mix;
+                for m in 0..4 {
+                    let qm = (pairs[m].0 / (2.2 * pairs[m].1.max(30.0))).clamp(1.2, 5.5);
+                    fgr[m].set(sr, hop_f, pairs[m].0, qm, fgain[m] * fg_scale, first);
+                }
+            }
             if first && use_humanize {
                 prev_rd = c_rd;
                 prev_oq = c_oq;
@@ -475,18 +531,18 @@ impl VocalEngine {
                 let sub_open_st = ((c_rd - 0.65) / 1.5).clamp(0.0, 1.0);
                 if let Some(ref mut sn) = sub_notch {
                     let sub1_hz = (600.0 * nas_scale).clamp(460.0, 820.0);
-                    sn.set(sr, hop_f, sub1_hz, 4.2, -(1.3 + 2.2 * sub_open_st) * humanize_amt, first);
+                    sn.set(sr, hop_f, sub1_hz, 4.2, -(1.3 + 2.2 * sub_open_st) * humanize_amt * keep_color, first);
                 }
                 if let Some(ref mut sn2) = sub_notch2 {
                     let sub2_hz = (1280.0 * nas_scale.powf(0.78)).clamp(1080.0, 1620.0);
-                    sn2.set(sr, hop_f, sub2_hz, 5.2, -(0.9 + 1.4 * sub_open_st) * humanize_amt, first);
+                    sn2.set(sr, hop_f, sub2_hz, 5.2, -(0.9 + 1.4 * sub_open_st) * humanize_amt * keep_color, first);
                 }
                 if let Some(ref mut pn) = pharynx_notch {
                     let px_st_hz = (4750.0 * (hum_pf_ref / 5200.0).powf(0.42)
                         + 0.08 * (pairs[0].0 - 500.0)
                         - 0.05 * (pairs[1].0 - 1500.0))
                         .clamp(4200.0, 5250.0);
-                    pn.set(sr, hop_f, px_st_hz, 5.0, -2.4 * (0.45 + 0.55 * humanize_amt), first);
+                    pn.set(sr, hop_f, px_st_hz, 5.0, -2.4 * (0.45 + 0.55 * humanize_amt) * keep_color, first);
                 }
                 if let Some(ref mut hs) = hpc_shelf {
                     hs.set(sr, hop_f, pairs[5].0, first);
@@ -505,12 +561,12 @@ impl VocalEngine {
                 if let Some(ref mut sn) = sub_notch {
                     let sub_hz = (1340.0 * nas_scale).clamp(900.0, 2200.0);
                     let sub_open = ((c_rd - 0.65) / 1.5).clamp(0.0, 1.0);
-                    sn.set(sr, hop_f, sub_hz, 5.5, -(1.6 + 1.9 * sub_open) * humanize_amt, first);
+                    sn.set(sr, hop_f, sub_hz, 5.5, -(1.6 + 1.9 * sub_open) * humanize_amt * keep_color, first);
                 }
                 if let Some(ref mut pn) = pharynx_notch {
                     let px_hz = (4680.0 * (hum_pf_ref / 5200.0).powf(0.35) + 0.08 * (pairs[0].0 - 500.0))
                         .clamp(4100.0, 5400.0);
-                    pn.set(sr, hop_f, px_hz, 4.5, -2.2 * humanize_amt, first);
+                    pn.set(sr, hop_f, px_hz, 4.5, -2.2 * humanize_amt * keep_color, first);
                 }
             }
             let c_rd_open_st = if studio { ((c_rd - 0.72) / 1.35).max(0.0) } else { 0.0 };
@@ -588,8 +644,10 @@ impl VocalEngine {
             if last_f0 < 0.0 {
                 last_f0 = f0;
             }
+            let f6_join = pairs[5].0.max(pairs[4].0.max(2500.0) + 300.0);
             src.set_harmonics(
                 sr, hop_f, source_top, mode_b, studio, legacy_sound, f0, harm_tilt_db, &gl,
+                f6_join,
                 if smooth_blend > 0.0 { pairs[5].0 } else { 0.0 },
                 smooth_blend, organic_amt, org_frame_gate, humanize_amt, c_rd, first,
                 lf_table.as_ref(), harm_octaves,
@@ -645,7 +703,30 @@ impl VocalEngine {
                 if gci_wrap && !skip_harmonics {
                     if use_organic {
                         let og_eff = organic_amt * org_frame_gate;
-                        if studio {
+                        if shimmer_cfg >= 0.0 {
+                            let shim_gate = if organic_amt > 0.0 { org_frame_gate } else if c_av > 1e-3 { 1.0 } else { 0.0 };
+                            let shim_depth = shimmer_cfg * shim_gate;
+                            if studio {
+                                let gci_jit_depth = 0.0018 * og_eff + if jit > 0.0 { jit } else { 0.0 };
+                                if og_eff > 1e-5 || gci_jit_depth > 1e-6 || shim_depth > 1e-6 {
+                                    let g_shim_st = (org_cycle_rnd.next() + org_cycle_rnd.next() + org_cycle_rnd.next() - 1.5) * 2.0;
+                                    let g_jit_st = (org_cycle_rnd.next() + org_cycle_rnd.next() + org_cycle_rnd.next() - 1.5) * 2.0;
+                                    org_shim_tgt = (1.0 + shim_depth * g_shim_st).clamp(0.75, 1.25);
+                                    org_jit_tgt = (1.0 + gci_jit_depth * g_jit_st).clamp(0.985, 1.015);
+                                } else {
+                                    org_shim_tgt = 1.0;
+                                    org_jit_tgt = 1.0;
+                                }
+                            } else if og_eff > 1e-5 || shim_depth > 1e-6 {
+                                let g_shim = (org_cycle_rnd.next() + org_cycle_rnd.next() + org_cycle_rnd.next() - 1.5) * 2.0;
+                                let g_jit = (org_cycle_rnd.next() + org_cycle_rnd.next() + org_cycle_rnd.next() - 1.5) * 2.0;
+                                org_shim_tgt = (1.0 + shim_depth * g_shim).clamp(0.75, 1.25);
+                                org_jit_tgt = (1.0 + 0.0022 * og_eff * g_jit).clamp(0.99, 1.01);
+                            } else {
+                                org_shim_tgt = 1.0;
+                                org_jit_tgt = 1.0;
+                            }
+                        } else if studio {
                             let gci_jit_depth = 0.0018 * og_eff + if jit > 0.0 { jit * 1.0 } else { 0.0 };
                             if og_eff > 1e-5 || gci_jit_depth > 1e-6 {
                                 let g_shim_st = (org_cycle_rnd.next() + org_cycle_rnd.next() + org_cycle_rnd.next() - 1.5) * 2.0;
@@ -799,15 +880,15 @@ impl VocalEngine {
                         mid_hp = (1.0 - mid_hp_coef) * mid_lp + mid_hp_coef * mid_hp;
                         let mid_band_st = (mid_lp - mid_hp) * mid_norm;
                         let turb_mod = 0.62 + 0.45 * open_gate;
-                        s += mid_band_st * c_st_turb_gain * (0.35 + 0.65 * amp.min(1.0)) * turb_mod;
+                        s += mid_band_st * noise_mid_gain * c_st_turb_gain * (0.35 + 0.65 * amp.min(1.0)) * turb_mod;
                     }
-                    s += asp_colour * 1.41 * asp * 0.55 * c_st_asp_gate * asp_mod;
+                    s += asp_colour * noise_low_gain * 1.41 * asp * 0.55 * c_st_asp_gate * asp_mod;
                 } else {
                     if use_humanize && !skip_harmonics {
                         let lf_asp_mod = (0.35 + 1.25 * open_gate) * 0.92;
                         asp_mod += (lf_asp_mod - asp_mod) * humanize_amt * amp.min(1.0);
                     }
-                    s += asp_colour * 1.41 * asp * 0.6 * asp_mod;
+                    s += asp_colour * noise_low_gain * 1.41 * asp * 0.6 * asp_mod;
                     if use_humanize && !skip_harmonics {
                         let g_white = glottal_noise.next() * 2.0 - 1.0;
                         mid_lp = (1.0 - mid_lp_coef) * g_white + mid_lp_coef * mid_lp;
@@ -817,11 +898,11 @@ impl VocalEngine {
                         let turb_level = humanize_amt
                             * (0.015 + 0.052 * (rd_cur - 0.85).max(0.0))
                             * (0.35 + 0.65 * amp.min(1.0));
-                        s += mid_band * turb_level * flow_mod;
+                        s += mid_band * noise_mid_gain * turb_level * flow_mod;
                     }
                 }
                 hf_y = (1.0 - bcoef) * s + bcoef * hf_y;
-                s = hf_y;
+                s = if studio && fidelity > 0.0 { hf_y + fidelity * (s - hf_y) } else { hf_y };
 
                 let mut y = s * amp;
                 let mut nasal_input = y;
@@ -873,6 +954,11 @@ impl VocalEngine {
                     } else {
                         for r2 in 1..6 {
                             y = res[r2].run(y);
+                        }
+                    }
+                    if let Some(ref mut fgr) = fgain_res {
+                        for m in 0..4 {
+                            y = fgr[m].run(y);
                         }
                     }
                     if let Some(ref mut hs) = hpc_shelf { y = hs.run(y); }
@@ -987,7 +1073,19 @@ impl VocalEngine {
                     fu_y2 = fu_y1;
                     fu_y1 = fu_y;
                     fric_rad_out = fu_y;
-                    self.out_buf[idx] = (rad_y + fric_rad_out) as f32;
+                    if split_fric && !refine {
+                        self.out_buf[idx] = rad_y as f32;
+                        self.fric_stage[idx] = fric_rad_out as f32;
+                    } else {
+                        self.out_buf[idx] = (rad_y + fric_rad_out) as f32;
+                    }
+                } else if split_fric && !refine {
+                    let rad = y - rad_prev;
+                    rad_prev = y;
+                    let fric_rad0 = friction - fric_rad_prev;
+                    fric_rad_prev = friction;
+                    self.out_buf[idx] = rad as f32;
+                    self.fric_stage[idx] = fric_rad0 as f32;
                 } else {
                     y += friction;
                     let rad = y - rad_prev;
@@ -1054,10 +1152,12 @@ impl VocalEngine {
                     };
                     if studio {
                         if let Some(ref mut afr) = air_form_res {
-                            air_sample = afr.run(air_sample);
-                            air_lp1 = (1.0 - air_lp_coef) * air_sample + air_lp_coef * air_lp1;
+                            let raw_air = air_sample;
+                            let mut shaped = afr.run(raw_air);
+                            air_lp1 = (1.0 - air_lp_coef) * shaped + air_lp_coef * air_lp1;
                             air_lp2 = (1.0 - air_lp_coef) * air_lp1 + air_lp_coef * air_lp2;
-                            air_sample = air_lp2;
+                            shaped = air_lp2;
+                            air_sample = if fidelity > 0.0 { shaped + fidelity * (raw_air - shaped) } else { shaped };
                         }
                     }
                     let org_air_s = if use_organic { prev_org_air + (c_org_air - prev_org_air) * mix } else { 1.0 };
@@ -1128,6 +1228,10 @@ impl VocalEngine {
         if use_mode_b_delay && slice_total > 6 {
             self.out_buf.copy_within(6..slice_total, 0);
             self.out_buf[slice_total - 6..slice_total].fill(0.0);
+            if split_fric && !refine {
+                self.fric_stage.copy_within(6..slice_total, 0);
+                self.fric_stage[slice_total - 6..slice_total].fill(0.0);
+            }
         }
         if refine {
             if slice_total > 6 {
@@ -1175,7 +1279,13 @@ impl VocalEngine {
                 self.out_buf[i] += self.upper_air[i];
             }
         }
-        if !raw_src && has_out_eq && out_eq_len > 0 {
+        if split_fric && !refine {
+            let vocal_curve: Vec<f64> = self.vocal_eq_buf[..vocal_eq_len.min(64)].to_vec();
+            self.apply_cached_eq(0, &vocal_curve, sr, hd, false);
+            for i in 0..slice_total {
+                self.out_buf[i] += self.fric_stage[i];
+            }
+        } else if !raw_src && has_out_eq && out_eq_len > 0 {
             let out_curve: Vec<f64> = self.out_eq_buf[..out_eq_len.min(64)].to_vec();
             self.apply_cached_eq(0, &out_curve, sr, hd, false);
         }

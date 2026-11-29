@@ -77,6 +77,16 @@ pub extern "C" fn vocal_air_eq_ptr() -> *mut f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn vocal_vocal_eq_ptr() -> *mut f64 {
+    engine().vocal_eq_buf.as_mut_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn vocal_hf_coh_ptr() -> *mut f64 {
+    engine().hf_coh_buf.as_mut_ptr()
+}
+
+#[no_mangle]
 pub extern "C" fn vocal_lf_alloc(count: u32) -> u32 {
     let e = engine();
     let n = count as usize;
