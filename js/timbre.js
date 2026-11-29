@@ -94,10 +94,43 @@
   // 由提取时的合成-对比迭代得到，记录录音整体的长时频谱色彩（含话筒与房间）。
   // 48 点，50–8000Hz 对数频率轴；未设置时渲染路径与旧版逐字节相同。
   var LOG_50 = Math.log(50), INV_LOG_400 = 1 / Math.log(400), INV_LOG_160 = 1 / Math.log(160);
+  var LOG_1000 = Math.log(1000), INV_LOG_18 = 1 / Math.log(18), INV_LOG_180 = 1 / Math.log(180);
   NSG.OUT_EQ = { n: 48, lo: 50, hi: 8000, min: -40, max: 24 };
+  NSG.VOCAL_EQ = { n: 64, lo: 50, hi: 20000, min: -36, max: 18 };
+  NSG.HF_COH = { n: 16, lo: 1000, hi: 18000 };
+  NSG.NOISE_EQ = { n: 32, lo: 100, hi: 18000, min: -36, max: 18 };
   NSG.outEqHz = function (i) {
     var E = NSG.OUT_EQ;
     return E.lo * Math.pow(E.hi / E.lo, i / (E.n - 1));
+  };
+  NSG.vocalEqHz = function (i) {
+    return 50 * Math.pow(400, i / 63);
+  };
+  NSG.hfCohHz = function (i) {
+    return 1000 * Math.pow(18, i / 15);
+  };
+  NSG.hfCohAt = function (coh, hz) {
+    if (!coh || !coh.length) return 1;
+    var last = coh.length - 1;
+    if (hz <= 1000) return coh[0];
+    if (hz >= 18000) return coh[last];
+    var x = (Math.log(hz) - LOG_1000) * INV_LOG_18 * last;
+    var i = x | 0;
+    if (i >= last) i = last - 1;
+    return coh[i] + (coh[i + 1] - coh[i]) * (x - i);
+  };
+  NSG.noiseEqHz = function (i) {
+    return 100 * Math.pow(180, i / 31);
+  };
+  NSG.noiseEqDbAt = function (eq, hz) {
+    if (!eq || !eq.length) return 0;
+    var last = eq.length - 1;
+    if (hz <= 100) return eq[0];
+    if (hz >= 18000) return eq[last];
+    var x = (Math.log(hz) - LOG_100) * INV_LOG_180 * last;
+    var i = x | 0;
+    if (i >= last) i = last - 1;
+    return eq[i] + (eq[i + 1] - eq[i]) * (x - i);
   };
   NSG.outEqDbAt = function (eq, hz) {
     var len = eq.length, last = len - 1;
@@ -484,7 +517,7 @@
      形状修正 warp 只作用于高阶：F_i × (1 + warp·i/5)，i = 1…6。
      于是「长短」与「粗细」成了两根独立的轴——只缩长度会得到"小一号的同一个人"，
      真正让男女、童声听出区别的是两根轴一起用。 */
-  NSG.formantsOf = function (phone, timbre) {
+  NSG.formantsOf = function (phone, timbre, sampleRate) {
     var hs = NSG.heightScale(timbre.height);
     var lip = (phone.lip || 0) + (timbre.lip || 0);
     var sc = hs * NSG.lipScale(lip) * (timbre.fScale || 1) * NSG.genScale(timbre);
@@ -510,11 +543,14 @@
     }
     for (var k = 0; k < 3; k++) {
       var fk = hi[k] * sc * hiS * (1 + wp * (3 + k) / 5);
+      if (fR && fR[3 + k]) fk *= fR[3 + k];
       var bk = BB[3 + k] * bwS;
+      if (bwR && bwR[3 + k]) bk *= bwR[3 + k];
       pairs.push([fk, bk]); f.push(fk); b.push(bk);
     }
+    var maxPoleHz = (typeof sampleRate === 'number' && sampleRate > 24000) ? Math.min(11500, sampleRate * 0.46) : 7500;
     for (var j = 0; j < 6; j++) {
-      if (pairs[j][0] > 7500) pairs[j][0] = 7500 - (5 - j) * 130;
+      if (pairs[j][0] > maxPoleHz) pairs[j][0] = maxPoleHz - (5 - j) * 130;
       if (pairs[j][1] < 30) pairs[j][1] = 30;
       /* F3 及以上的带宽随频率增大（壁损耗与辐射损耗），Q 不应超过约 18。
          固定带宽下，童声/女声的 F3–F6 被推到 4–7kHz 后挤成一簇窄峰，
@@ -653,12 +689,18 @@
       return 'HiFi 高音元音开口度必须为 0–1 的有限数值';
     if (t.articMorph !== undefined && (!Number.isFinite(t.articMorph) || t.articMorph < 0 || t.articMorph > 1))
       return '口型连续变化程度必须为 0–1 的有限数值';
-    if (t.fRatio !== undefined && (!Array.isArray(t.fRatio) || t.fRatio.length !== 3 ||
-      !t.fRatio.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0.75 && v <= 1.35; })))
-      return '共振峰独立比例必须为 3 个有限值（0.75–1.35）';
-    if (t.bwRatio !== undefined && (!Array.isArray(t.bwRatio) || t.bwRatio.length !== 3 ||
-      !t.bwRatio.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0.5 && v <= 2.0; })))
-      return '共振峰带宽比例必须为 3 个有限值（0.5–2.0）';
+    if (t.fScale !== undefined && (typeof t.fScale !== 'number' || !isFinite(t.fScale) || t.fScale < 0.68 || t.fScale > 1.50))
+      return '声道缩放越界（0.68–1.50）';
+    if (t.warp !== undefined && (typeof t.warp !== 'number' || !isFinite(t.warp) || t.warp < -0.32 || t.warp > 0.32))
+      return '共振峰离散度越界（−0.32…+0.32）';
+    if (t.breath !== undefined && (typeof t.breath !== 'number' || !isFinite(t.breath) || t.breath < 0 || t.breath > 0.35))
+      return '气声越界（0–0.35）';
+    if (t.fRatio !== undefined && (!Array.isArray(t.fRatio) || (t.fRatio.length !== 3 && t.fRatio.length !== 6) ||
+      !t.fRatio.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0.72 && v <= 1.40; })))
+      return '共振峰独立比例必须为 3 或 6 个有限值（0.72–1.40）';
+    if (t.bwRatio !== undefined && (!Array.isArray(t.bwRatio) || (t.bwRatio.length !== 3 && t.bwRatio.length !== 6) ||
+      !t.bwRatio.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0.45 && v <= 2.20; })))
+      return '共振峰带宽比例必须为 3 或 6 个有限值（0.45–2.20）';
     if (t.vowelSpace !== undefined && (!Array.isArray(t.vowelSpace) || t.vowelSpace.length !== 2 ||
       !t.vowelSpace.every(function (v) { return Number.isFinite(v) && v >= 0.60 && v <= 1.25; })))
       return '元音 F1/F2 分布倍率越界（0.60–1.25）';
@@ -666,8 +708,28 @@
       return '高阶倍频续接斜率越界（−30…0 dB/oct）';
     if (t.pitchTilt !== undefined && (typeof t.pitchTilt !== 'number' || !isFinite(t.pitchTilt) || Math.abs(t.pitchTilt) > 12))
       return '音高谱斜率耦合越界（−12…+12 dB/oct²）';
-    if (t.refF0 !== undefined && (typeof t.refF0 !== 'number' || !isFinite(t.refF0) || t.refF0 < 40 || t.refF0 > 800))
-      return '参考基频越界（40–800Hz）';
+    if (t.refF0 !== undefined && (typeof t.refF0 !== 'number' || !isFinite(t.refF0) || t.refF0 < 40 || t.refF0 > 900))
+      return '参考基频越界（40–900Hz）';
+    if (t.fidelity !== undefined && (typeof t.fidelity !== 'number' || !isFinite(t.fidelity) || t.fidelity < 0 || t.fidelity > 1))
+      return '音色还原权重越界（0–1）';
+    if (t.baseRd !== undefined && (typeof t.baseRd !== 'number' || !isFinite(t.baseRd) || t.baseRd < 0.45 || t.baseRd > 2.40))
+      return '基准声门开商 Rd 越界（0.45–2.40）';
+    if (t.glottalTiltDbOct !== undefined && (typeof t.glottalTiltDbOct !== 'number' || !isFinite(t.glottalTiltDbOct) || t.glottalTiltDbOct < -18 || t.glottalTiltDbOct > 12))
+      return '声门频率谱斜率越界（−18…+12 dB/oct）';
+    if (t.formantGainDb !== undefined && (!Array.isArray(t.formantGainDb) || t.formantGainDb.length !== 4 ||
+      !t.formantGainDb.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= -9 && v <= 9; })))
+      return '动态共振峰增益修正必须为 4 个有限值（−9…+9dB）';
+    if (t.vocalEq !== undefined && (!Array.isArray(t.vocalEq) || t.vocalEq.length !== 64 ||
+      !t.vocalEq.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= -36 && v <= 18; })))
+      return '浊音声道残差均衡必须为 64 个有限值（−36…+18dB，50–20000Hz）';
+    if (t.hfCoherence !== undefined && (!Array.isArray(t.hfCoherence) || t.hfCoherence.length !== 16 ||
+      !t.hfCoherence.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0 && v <= 1; })))
+      return '高频谐波相干度必须为 16 个有限值（0–1，1000–18000Hz）';
+    if (t.noiseEq !== undefined && (!Array.isArray(t.noiseEq) || t.noiseEq.length !== 32 ||
+      !t.noiseEq.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= -36 && v <= 18; })))
+      return '气声频谱包络必须为 32 个有限值（−36…+18dB，100–18000Hz）';
+    if (t.shimmer !== undefined && (typeof t.shimmer !== 'number' || !isFinite(t.shimmer) || t.shimmer < 0 || t.shimmer > 0.15))
+      return '振幅微扰越界（0–0.15）';
     return null;
   };
 
