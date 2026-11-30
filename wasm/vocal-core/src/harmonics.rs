@@ -323,12 +323,13 @@ pub fn chain_power(
     let rate = rc.sr;
     let calibrated = rc.mode_b && rate == 48000.0 && !studio;
     let rad_shelf = rc.mode_b && studio;
+    let use_hpc = rad_shelf || (rate <= 24000.0 && gl.fidelity > 0.0 && !rc.mode_b);
     let rad_a = if rad_shelf { (-2.0 * PI * 5000.0 / rate).exp() } else { 0.0 };
     let rad_num2 = if rad_shelf { (1.0 - rad_a) * (1.0 - rad_a) } else { 1.0 };
     let rad_den_b = 1.0 + rad_a * rad_a;
     let rad_2a = 2.0 * rad_a;
-    let hc_c = if rad_shelf { Some(hpc_coeffs(pairs[5].0, rate)) } else { None };
-    let max_k = if rate == 48000.0 { 256 } else { 64 };
+    let hc_c = if use_hpc { Some(hpc_coeffs(pairs[5].0, rate)) } else { None };
+    let max_k = if rate == 48000.0 || gl.fidelity > 0.0 { 256 } else { 64 };
     let top_hz = if rate == 48000.0 { 20000.0 } else { 7600.0 };
     let k_lim = ((top_hz / f0.max(40.0)).floor() as usize).clamp(1, max_k);
     let n = amps.len();
@@ -371,6 +372,12 @@ pub fn chain_power(
     let mut cw = 1.0;
     let mut sw = 0.0;
     let out_eq_slice = if include_out_eq && gl.has_out_eq { gl.out_eq_slice() } else { &[] };
+    let (f6_nb, g_join_nb) = if rate <= 24000.0 && gl.fidelity > 0.0 {
+        let rc_nb = RateConst::new(rate, 32.0, false);
+        tract_join_gain(&rc_nb, pairs, gl, 0.0, false)
+    } else {
+        (7600.0, 1.0)
+    };
     for k in 1..=k_lim {
         let oct = harm_octaves[k];
         let mut db = gl.harm_db(k, oct, amps, last_oct);
@@ -381,7 +388,7 @@ pub fn chain_power(
             db += out_eq_db_at(out_eq_slice, fk);
         }
         let mut ak2 = (db * LOG10_OVER_10).exp();
-        if gl.has_hf_coh {
+        if gl.has_hf_coh && rate > 24000.0 {
             let coh = gl.hf_coh_at(fk);
             ak2 *= coh * coh;
         }
@@ -425,6 +432,14 @@ pub fn chain_power(
         }
         if let Some(ref hc) = hc_c {
             g2 *= biquad_mag2(hc, cw, sw, c2, s2);
+        }
+        if rate <= 24000.0 && gl.fidelity > 0.0 && !rc.mode_b && fk > f6_nb {
+            let u_nb = ((fk - f6_nb) / 1200.0).min(1.0);
+            let w_nb = u_nb * u_nb * (3.0 - 2.0 * u_nb);
+            let t_mag = g2.sqrt().max(1e-4);
+            let cont = ((g_join_nb * (fk / f6_nb).powf(-0.5)) / t_mag).clamp(1.0, 160.0);
+            let mult = 1.0 + gl.fidelity * w_nb * (cont - 1.0);
+            g2 *= mult * mult;
         }
         let rad_factor = if rad_shelf {
             rad_num2 / (rad_den_b - rad_2a * cw).max(1e-9)
@@ -533,7 +548,7 @@ pub fn tract_join_gain(
             }
         }
     }
-    if studio {
+    if studio || (rc.sr <= 24000.0 && gl.fidelity > 0.0 && !rc.mode_b) {
         let hc = hpc_coeffs(f6, rc.sr);
         g2_join *= biquad_mag2(&hc, cwj, swj, c2j, s2j);
     }
@@ -678,6 +693,9 @@ impl VocalSource {
     #[allow(clippy::too_many_arguments)]
     pub fn set_harmonics(
         &mut self,
+        rc: &RateConst,
+        pairs: &[(f64, f64); 6],
+        n_mix: f64,
         sr: f64,
         hop: f64,
         source_top: f64,
@@ -755,6 +773,39 @@ impl VocalSource {
         let mut st_coh_ceil = 0.25_f64;
         let mut st_coh_start = 4800.0_f64;
         let st_dt = hop / sr;
+        let use_nb_cont = !mode_b && gl.fidelity > 0.0;
+        let mut nb_b = [0.0_f64; 6];
+        let mut nb_c = [0.0_f64; 6];
+        let mut nb_a2 = [0.0_f64; 6];
+        let mut nb_len = 0usize;
+        let mut nb_fg: [Option<[f64; 5]>; 4] = [None, None, None, None];
+        let mut nb_hc: Option<[f64; 5]> = None;
+        let (f6_nb, g_join_nb) = if use_nb_cont {
+            for q in 0..6 {
+                let (fq, bwq) = pairs[q];
+                if fq > 20.0 && fq < sr * 0.5 {
+                    let rq = (-PI * bwq.max(30.0) / sr).exp();
+                    let bq = 2.0 * rq * (2.0 * PI * fq / sr).cos();
+                    let cq = -rq * rq;
+                    let aq = (1.0 - bq - cq).max(1e-9);
+                    nb_b[nb_len] = bq;
+                    nb_c[nb_len] = cq;
+                    nb_a2[nb_len] = aq * aq;
+                    nb_len += 1;
+                }
+            }
+            if gl.has_fgain {
+                let fg_sc = 1.0 - 0.5 * n_mix;
+                for m in 0..4 {
+                    let qm = (pairs[m].0 / (2.2 * pairs[m].1.max(30.0))).clamp(1.2, 5.5);
+                    nb_fg[m] = peaking_coeffs(pairs[m].0, qm, gl.fgain[m] * fg_sc, sr);
+                }
+            }
+            nb_hc = Some(hpc_coeffs(pairs[5].0, sr));
+            tract_join_gain(rc, pairs, gl, n_mix, false)
+        } else {
+            (7600.0, 1.0)
+        };
         let use_lf = humanize_amt > 0.0 && lf.is_some();
         if let Some(lt) = lf {
             if use_lf {
@@ -884,13 +935,41 @@ impl VocalSource {
                     target *= 1.0 - u_hi * u_hi * (3.0 - 2.0 * u_hi);
                 }
             } else {
-                if gl.has_hf_coh {
+                if mode_b && gl.has_hf_coh {
                     target *= gl.hf_coh_at(khz);
                 } else if use_lf && studio && khz > st_coh_start && target > 0.0 {
                     let xt_c = ((khz - st_coh_start) / 4200.0).min(1.0);
                     let s_coh = xt_c * xt_c * (3.0 - 2.0 * xt_c);
                     let leg = 1.0 - (1.0 - st_coh_ceil) * s_coh;
                     target *= leg + gl.fidelity * (1.0 - leg);
+                }
+                if use_nb_cont && khz > f6_nb && target > 0.0 {
+                    let w_nb_rad = 2.0 * PI * khz / sr;
+                    let cw_nb = w_nb_rad.cos();
+                    let sw_nb = w_nb_rad.sin();
+                    let c2_nb = cw_nb * cw_nb - sw_nb * sw_nb;
+                    let s2_nb = 2.0 * cw_nb * sw_nb;
+                    let mut g2_nb = 1.0_f64;
+                    for q in 0..nb_len {
+                        let dr = 1.0 - nb_b[q] * cw_nb - nb_c[q] * c2_nb;
+                        let di = nb_b[q] * sw_nb + nb_c[q] * s2_nb;
+                        g2_nb *= nb_a2[q] / (dr * dr + di * di + 1e-18);
+                    }
+                    if gl.has_fgain {
+                        for m in 0..4 {
+                            if let Some(ref fc) = nb_fg[m] {
+                                g2_nb *= biquad_mag2(fc, cw_nb, sw_nb, c2_nb, s2_nb);
+                            }
+                        }
+                    }
+                    if let Some(ref hc) = nb_hc {
+                        g2_nb *= biquad_mag2(hc, cw_nb, sw_nb, c2_nb, s2_nb);
+                    }
+                    let u_nb = ((khz - f6_nb) / 1200.0).min(1.0);
+                    let w_nb = u_nb * u_nb * (3.0 - 2.0 * u_nb);
+                    let t_mag = g2_nb.sqrt().max(1e-4);
+                    let cont = ((g_join_nb * (khz / f6_nb).powf(-0.5)) / t_mag).clamp(1.0, 160.0);
+                    target *= 1.0 + gl.fidelity * w_nb * (cont - 1.0);
                 }
                 if xf_start > 0.0 && khz > xf_start {
                     let xr = ((khz - xf_start) / 1400.0).min(1.0);
@@ -1044,29 +1123,97 @@ impl VocalSource {
                 let rad_2a_hi = 2.0 * rad_a_hi;
                 let has_out_eq = compensate_eq && gl.has_out_eq;
                 let out_eq_slice = if has_out_eq { gl.out_eq_slice() } else { &[] };
-                let k_ap0 = ((3200.0 / f0).floor() as usize).min(self.k_cur);
+                let mut env_b = [0.0_f64; 6];
+                let mut env_c = [0.0_f64; 6];
+                let mut env_a2 = [0.0_f64; 6];
+                let mut env_corr = [0.0_f64; 6];
+                let mut env_len = 0usize;
+                for q in 0..6 {
+                    let (fq, bwq) = pairs[q];
+                    if fq > 20.0 && fq < rc.sr * 0.5 {
+                        let rq = (-PI * bwq.max(30.0) / rc.sr).exp();
+                        let bq = 2.0 * rq * (2.0 * PI * fq / rc.sr).cos();
+                        let cq = -rq * rq;
+                        let aq = (1.0 - bq - cq).max(1e-9);
+                        env_b[env_len] = bq;
+                        env_c[env_len] = cq;
+                        env_a2[env_len] = aq * aq;
+                        if rc.mode_b && !studio {
+                            env_corr[env_len] = rc.rate_correction(fq, bwq);
+                        }
+                        env_len += 1;
+                    }
+                }
+                let mut env_fg: [Option<[f64; 5]>; 4] = [None, None, None, None];
+                if gl.has_fgain {
+                    let fg_sc = 1.0 - 0.5 * n_mix;
+                    for m in 0..4 {
+                        let qm = (pairs[m].0 / (2.2 * pairs[m].1.max(30.0))).clamp(1.2, 5.5);
+                        env_fg[m] = peaking_coeffs(pairs[m].0, qm, gl.fgain[m] * fg_sc, rc.sr);
+                    }
+                }
+                let env_hc = if studio { Some(hpc_coeffs(f6_u, rc.sr)) } else { None };
+                let k_ap0 = ((2800.0 / f0).floor() as usize).min(self.k_cur);
                 let mut ap_pow = 0.0_f64;
                 for ka in k_ap0..self.k_cur {
                     let hz = ((ka + 1) as f64) * f0;
                     if hz >= 19500.0 { break; }
-                    let hp_u = ((hz - 3200.0) / 2200.0).clamp(0.0, 1.0);
+                    let hp_u = ((hz - 2800.0) / 1600.0).clamp(0.0, 1.0);
                     let hp_w = hp_u * hp_u * (3.0 - 2.0 * hp_u);
                     let top_t = if hz <= 16500.0 { 1.0 } else { 0.5 + 0.5 * (PI * (hz - 16500.0) / 3000.0).cos() };
-                    let a_env = self.full_target[ka] * g_join * (hz / f6_u).max(1.0).powf(-0.5) * hp_w * top_t;
+                    let w_rad = two_pi_over_sr * hz;
+                    let cos_v = w_rad.cos();
+                    let g_hi = g_join * (hz / f6_u).max(1.0).powf(-0.5);
+                    let g_env = if hz >= f6_u + 1400.0 {
+                        g_hi
+                    } else {
+                        let sin_v = w_rad.sin();
+                        let c2_v = cos_v * cos_v - sin_v * sin_v;
+                        let s2_v = 2.0 * cos_v * sin_v;
+                        let mut g2_t = 1.0_f64;
+                        for q in 0..env_len {
+                            let dr = 1.0 - env_b[q] * cos_v - env_c[q] * c2_v;
+                            let di = env_b[q] * sin_v + env_c[q] * s2_v;
+                            let mut mag2 = env_a2[q] / (dr * dr + di * di + 1e-18);
+                            if rc.mode_b && !studio {
+                                let cf = 1.0 + env_corr[q] * (1.0 - cos_v);
+                                mag2 *= cf * cf;
+                            }
+                            g2_t *= mag2;
+                        }
+                        if gl.has_fgain {
+                            for m in 0..4 {
+                                if let Some(ref fc) = env_fg[m] {
+                                    g2_t *= biquad_mag2(fc, cos_v, sin_v, c2_v, s2_v);
+                                }
+                            }
+                        }
+                        if let Some(ref hc) = env_hc {
+                            g2_t *= biquad_mag2(hc, cos_v, sin_v, c2_v, s2_v);
+                        }
+                        let u_hia = ((hz - f6_u) / 1400.0).clamp(0.0, 1.0);
+                        let w_hia = u_hia * u_hia * (3.0 - 2.0 * u_hia);
+                        (1.0 - w_hia) * g2_t.sqrt().min(3.5 * g_join) + w_hia * g_hi
+                    };
+                    let a_env = self.full_target[ka] * g_env * hp_w * top_t;
                     let coh = if gl.has_hf_coh { gl.hf_coh_at(hz) } else { (1.0 - 0.55 * air_fraction).clamp(0.35, 1.0) };
                     let ap_ratio = (1.0 - coh * coh).max(0.0);
-                    let cos_v = (two_pi_over_sr * hz).cos();
                     let rad_f = if studio { rad_num2_hi / (rad_den_b_hi - rad_2a_hi * cos_v).max(1e-9) } else { 1.0 };
                     let eq_g = if has_out_eq { (out_eq_db_at(out_eq_slice, hz) * LOG10_OVER_20).exp() } else { 1.0 };
                     ap_pow += a_env * a_env * ap_ratio * eq_g * eq_g * (2.0 - 2.0 * cos_v) * rad_f;
                 }
-                let body_power = chain_power(
-                    rc, pairs, f0, &self.amps[..self.amps_len], eff_tilt + source_tilt,
-                    gl, compensate_eq, studio, harm_octaves, legacy_sound,
-                );
-                let breath_budget = body_power.max(0.0) * (-30.0_f64 * LOG10_OVER_10).exp() * air_fraction;
-                let target_pow = 0.5 * (ap_pow + if gl.has_hf_coh { 0.25 * breath_budget } else { breath_budget });
-                gate * (target_pow / air_power).sqrt() * air_trim_gain
+                let target_pow = if gl.has_hf_coh {
+                    0.5 * ap_pow
+                } else {
+                    let body_power = chain_power(
+                        rc, pairs, f0, &self.amps[..self.amps_len], eff_tilt + source_tilt,
+                        gl, compensate_eq, studio, harm_octaves, legacy_sound,
+                    );
+                    let breath_budget = body_power.max(0.0) * (-30.0_f64 * LOG10_OVER_10).exp() * air_fraction;
+                    0.5 * (ap_pow + breath_budget)
+                };
+                let trim_eff = if gl.has_hf_coh { air_trim_gain + gl.fidelity * (1.0 - air_trim_gain) } else { air_trim_gain };
+                gate * (target_pow / air_power).sqrt() * trim_eff
             } else {
                 0.0
             };

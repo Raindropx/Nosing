@@ -307,7 +307,7 @@ impl VocalEngine {
         };
         let mut sub_notch = if use_humanize && !raw_src { Some(DynamicNotch::new()) } else { None };
         let mut sub_notch2 = if use_humanize && !raw_src && studio { Some(DynamicNotch::new()) } else { None };
-        let mut hpc_shelf = if !raw_src && studio { Some(DynamicShelf::new()) } else { None };
+        let mut hpc_shelf = if !raw_src && (studio || (!hd && fidelity > 0.0)) { Some(DynamicShelf::new()) } else { None };
         let mut phase_disp = if !raw_src && studio { Some(AllPassDispersion::new(sr)) } else { None };
         let mut pharynx_notch = if (use_humanize || studio) && !raw_src && (studio || !has_piriform) {
             Some(DynamicNotch::new())
@@ -544,9 +544,6 @@ impl VocalEngine {
                         .clamp(4200.0, 5250.0);
                     pn.set(sr, hop_f, px_st_hz, 5.0, -2.4 * (0.45 + 0.55 * humanize_amt) * keep_color, first);
                 }
-                if let Some(ref mut hs) = hpc_shelf {
-                    hs.set(sr, hop_f, pairs[5].0, first);
-                }
                 if let Some(ref mut afr) = air_form_res {
                     let fc_air = (5000.0 + 1.15 * pairs[1].0 - 1300.0 * c_lip).clamp(5200.0, 7800.0);
                     afr.set(&rc, fc_air, 6800.0, first);
@@ -569,12 +566,19 @@ impl VocalEngine {
                     pn.set(sr, hop_f, px_hz, 4.5, -2.2 * humanize_amt * keep_color, first);
                 }
             }
-            let c_rd_open_st = if studio { ((c_rd - 0.72) / 1.35).max(0.0) } else { 0.0 };
+            if let Some(ref mut hs) = hpc_shelf {
+                hs.set(sr, hop_f, pairs[5].0, first);
+            }
+            let c_rd_ref = if fidelity > 0.0 { 1.05 + fidelity * (gl.base_rd - 1.05) } else { 1.05 };
+            let c_rd_dyn = 1.05 + (c_rd - c_rd_ref);
+            let c_rd_open_st = if studio { ((c_rd_dyn - 0.72) / 1.35).max(0.0) } else { 0.0 };
             let c_st_asp_gate = if studio { 0.36 * (0.48 + 1.9 * c_rd_open_st * c_rd_open_st) * (1.0 + 2.0 * c_abd) } else { 1.0 };
             let f0_for_turb = if f0 > 0.0 { f0 } else { 200.0 };
             let low_turb_scale = (250.0 / f0_for_turb.max(120.0)).clamp(0.85, 1.28);
+            let asp_sc_turb = (1.0 - fidelity) * 0.25 + (0.75 + 0.25 * fidelity) * c_asp_sc;
             let c_st_turb_gain = if studio {
-                (eff_breath * 0.055 + 0.0080 * c_rd_open_st.powf(1.35)) * low_turb_scale * (1.0 + 2.0 * c_abd) * (0.25 + 0.75 * c_asp_sc)
+                (eff_breath * (0.055 - 0.022 * fidelity) + 0.0080 * keep_color * c_rd_open_st.powf(1.35) + 0.0045 * fidelity * c_abd)
+                    * low_turb_scale * (1.0 + 2.0 * c_abd) * asp_sc_turb
             } else {
                 0.0
             };
@@ -646,7 +650,7 @@ impl VocalEngine {
             }
             let f6_join = pairs[5].0.max(pairs[4].0.max(2500.0) + 300.0);
             src.set_harmonics(
-                sr, hop_f, source_top, mode_b, studio, legacy_sound, f0, harm_tilt_db, &gl,
+                &rc, &pairs, n_mix, sr, hop_f, source_top, mode_b, studio, legacy_sound, f0, harm_tilt_db, &gl,
                 f6_join,
                 if smooth_blend > 0.0 { pairs[5].0 } else { 0.0 },
                 smooth_blend, organic_amt, org_frame_gate, humanize_amt, c_rd, first,
@@ -902,7 +906,7 @@ impl VocalEngine {
                     }
                 }
                 hf_y = (1.0 - bcoef) * s + bcoef * hf_y;
-                s = if studio && fidelity > 0.0 { hf_y + fidelity * (s - hf_y) } else { hf_y };
+                s = if (studio || !hd) && fidelity > 0.0 { hf_y + fidelity * (s - hf_y) } else { hf_y };
 
                 let mut y = s * amp;
                 let mut nasal_input = y;
