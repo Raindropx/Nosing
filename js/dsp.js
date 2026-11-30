@@ -14,8 +14,8 @@
   if (typeof document !== 'undefined') (root.NSG_WORKER_MODULES = root.NSG_WORKER_MODULES || {})['dsp'] = nsgModule;
   var NSG = root.NSG = root.NSG || {};
   if (!NSG.Instruments && typeof require === 'function') require('./instruments.js');
-  // Each quality owns its filters/caches/constants; never switch shared global rates.
-  function createEngine(NSG, SR, modeB) {
+  // Each vocal engine and sample rate own their filters, caches and constants.
+  function createEngine(NSG, SR, modeB, legacyVocalSound) {
   var HD = SR === 48000;
   modeB = HD && modeB === true;
   var studioMode = false;
@@ -733,7 +733,7 @@
     }
     var p = 0, w0 = 2 * Math.PI * f0 / rate;
     var cw0 = Math.cos(w0), sw0 = Math.sin(w0), cw = 1, sw = 0;
-    var legacyTrig = !!NSG.LEGACY_SOUND;
+    var legacyTrig = !!legacyVocalSound;
     var hasGlOut = !!(gl && gl.out);
     var hasHfCohP = !!(gl && gl.hasHfCoh && gl.hfCoh && rate > 24000);
     var useNbContP = rate <= 24000 && !modeB && !!(gl && gl.fidelity > 0);
@@ -1884,7 +1884,7 @@
       // CHIMERA-style Mandarin rising medial straddling: advance part of the medial glide
       // into available pre-beat room so the main vowel lands near the beat (avoiding "ku-ai / li-ang").
       var medialPre = 0;
-      if (isMandarinLike && !NSG.LEGACY_SOUND && resolveArticMorph(timbre) > 0 &&
+      if (isMandarinLike && !legacyVocalSound && resolveArticMorph(timbre) > 0 &&
           late === 0 && !(tail && tail.locked) && preN > 0 && preN < nuc &&
           /^(u_medial|u_labial|y_medial|y_ue|i)$/.test(phones[preN]) &&
           notePhone(phones[nuc]).t === 'V') {
@@ -2797,7 +2797,7 @@
 
   /* ---------- 拟人声源（LF 混合相位声门表）与有机微扰工具 ---------- */
   // 固化参数：低清 16kHz（有机微扰 45%、拟人核心 61%），HiFi 48kHz（各 25%）；
-  // 开启「兼容旧版音色细节」（NSG.LEGACY_SOUND）时自动回退为 0。
+  // DSP-0 不使用这两种拟人处理。
   var DEFAULT_ORGANIC_MICRO_VAR = HD ? 0.25 : 0.45;
   var DEFAULT_HUMANIZE_CORE = HD ? 0.25 : 0.61;
   function clampUnit(v) {
@@ -2808,11 +2808,11 @@
   }
   function resolveOrganicMicroVar(opt) {
     if (opt && opt.organicMicroVar !== undefined) return clampUnit(opt.organicMicroVar);
-    return NSG.LEGACY_SOUND ? 0 : DEFAULT_ORGANIC_MICRO_VAR;
+    return legacyVocalSound ? 0 : DEFAULT_ORGANIC_MICRO_VAR;
   }
   function resolveHumanizeCore(opt) {
     if (opt && opt.humanizeCore !== undefined) return clampUnit(opt.humanizeCore);
-    return NSG.LEGACY_SOUND ? 0 : DEFAULT_HUMANIZE_CORE;
+    return legacyVocalSound ? 0 : DEFAULT_HUMANIZE_CORE;
   }
   function makePinkBand(rnd, fcSlow, fcFast, dt) {
     var a1 = Math.exp(-2 * Math.PI * fcSlow * dt);
@@ -3120,7 +3120,7 @@
   }
 
   function resolveArticMorph(timbre, opt) {
-    if (NSG.LEGACY_SOUND || (opt && opt.rawSource)) return 0;
+    if (legacyVocalSound || (opt && opt.rawSource)) return 0;
     if (opt && opt.articMorph !== undefined) return clampUnit(opt.articMorph);
     if (timbre && Number.isFinite(timbre.articMorph)) return clampUnit(timbre.articMorph);
     return 0.5;
@@ -4580,7 +4580,7 @@
       var tjNb = tractJoinGain(pairs, gl, nMix || 0, false);
       f6Nb = tjNb[0]; gJoinNb = tjNb[1];
     }
-    var legacyPow = !!NSG.LEGACY_SOUND;
+    var legacyPow = !!legacyVocalSound;
     var orgHarmEff = (organicAmt > 0 && src.harmDrift) ? organicAmt * (organicGate || 0) : 0;
     var driftArr = src.harmDrift, driftOut = src.harmDriftOut, driftMean = 0;
     if (organicAmt > 0 && driftArr) {
@@ -5149,7 +5149,7 @@
     var dw = twoPiOverSr * f0, wStart = dw * (kStart + 1);
     var cwStep = Math.cos(dw), swStep = Math.sin(dw);
     var cwCur = Math.cos(wStart), swCur = Math.sin(wStart);
-    var legacyTrig = !!NSG.LEGACY_SOUND;
+    var legacyTrig = !!legacyVocalSound;
     var rdHigh = c.rd !== undefined ? c.rd : 1.05;
     var rdHighU = Math.max(0, Math.min(1, (rdHigh - 0.8) / 0.7));
     var stHighCeil = 0.42 - 0.16 * rdHighU;
@@ -5490,7 +5490,7 @@
 
   function buildVocalControl(score, timbre, opt) {
     opt = opt || {};
-    var studio = modeB && !opt.rawSource && !NSG.LEGACY_SOUND && opt.studio !== false;
+    var studio = modeB && !opt.rawSource && !legacyVocalSound && opt.studio !== false;
     studioMode = studio;
     var fid = fidelityOf(timbre);
     var hasHfCoh = !!hfCohOf(timbre);
@@ -5542,7 +5542,7 @@
     var sliceRange = Array.isArray(opt.sliceRange) && opt.sliceRange.length === 2 ? opt.sliceRange : null;
     var articMorphAmt = opt.rawSource ? 0 : (studio && opt.articMorph === undefined ? 0.65 : resolveArticMorph(timbre, opt));
     var autoExpress = studio && !opt.rawSource && (opt.autoExpress === true || (opt.autoExpress !== false && fid < 0.5));
-    var openingAmt = !opt.rawSource && !NSG.LEGACY_SOUND
+    var openingAmt = !opt.rawSource && !legacyVocalSound
       ? (opt.highVowelOpening !== undefined ? clampUnit(opt.highVowelOpening) : (Number.isFinite(timbre.highVowelOpening) ? Math.min(1, timbre.highVowelOpening) : 0)) : 0;
     var r0 = scoreToControl(score, timbre, tm, score.lang, research, balanceAspiration,
       !opt.rawSource && opt.modeBJapaneseFriction !== false,
@@ -5924,7 +5924,7 @@
         (refine ? 16 : 0) | (voicedHigh ? 32 : 0) | (wideband ? 64 : 0) | (tractJoin ? 128 : 0) |
         (compensateHighEq ? 256 : 0) | (nasalTract ? 512 : 0) | (useOrganic ? 1024 : 0) |
         (useHumanize ? 2048 : 0) | (frontCavity ? 4096 : 0) | (air ? 8192 : 0) |
-        (piriform ? 16384 : 0) | (NSG.LEGACY_SOUND ? 32768 : 0) | (glObj ? 65536 : 0) |
+        (piriform ? 16384 : 0) | (legacyVocalSound ? 32768 : 0) | (glObj ? 65536 : 0) |
         (srcEqArr ? 131072 : 0) | (outEqArr ? 262144 : 0) | (studio ? 524288 : 0) |
         (splitFric ? 1048576 : 0) | (hasFgain ? 2097152 : 0) | (hasHfCoh ? 4194304 : 0) | (unifiedWideband ? 8388608 : 0);
       var lfTabW = useHumanize ? getLfTable() : null;
@@ -6180,7 +6180,7 @@
       // RMS of (1-d) + d*((1+sin(phase))/2)^2, with uniform phase.
       var pulseNorm = flowEffort ? 1 / Math.sqrt(1 - 1.25 * pulseDepth + 67 / 128 * pulseDepth * pulseDepth) : 1;
       var K = src.K, bandLimit = SOURCE_TOP - SOURCE_FADE;
-      var activeLimit = NSG.LEGACY_SOUND ? K : Math.min(K, Math.max(1, src.lowActiveK, voicedHigh ? src.highActiveK : 0));
+      var activeLimit = legacyVocalSound ? K : Math.min(K, Math.max(1, src.lowActiveK, voicedHigh ? src.highActiveK : 0));
       var skipHarmonics = prevAmp === 0 && cAv === 0;
       var highStart = voicedHigh ? Math.min(activeLimit, src.highStart) : activeLimit;
       var masterPh = src.masterPhase;
@@ -6755,7 +6755,7 @@
           if (voicedHigh) highAmpArr[ka] = highTargetArr[ka];
         }
       } else if (src.wideband || activeLimit < phaseArr.length) {
-        var inactiveStart = NSG.LEGACY_SOUND ? (src.wideband ? src.K : phaseArr.length) : activeLimit;
+        var inactiveStart = legacyVocalSound ? (src.wideband ? src.K : phaseArr.length) : activeLimit;
         for (var inactive = inactiveStart, pLen2 = phaseArr.length; inactive < pLen2; inactive++) {
           var silentPhase = phaseArr[inactive] + phaseCycles * (inactive + 1);
           phaseArr[inactive] = silentPhase - Math.floor(silentPhase);
@@ -6780,7 +6780,7 @@
       [bodyStage, fricStage, bodyMask].forEach(function (stage) {
         stage.copyWithin(0, 6); stage.fill(0, stage.length - 6);
       });
-      if (NSG.LEGACY_SOUND) {
+      if (legacyVocalSound) {
         var filteredBody = new Float32Array(bodyStage);
         NSG.DSP.applyOutEq(filteredBody, refineCurve('body'));
         for (var bi0 = 0; bi0 < out.length; bi0++)
@@ -6972,26 +6972,11 @@
       if (ch.pcm && ch.pcm.length) full.set(ch.pcm, ch.offset || 0);
       if (fullMix && ch.mixGains && ch.mixGains.length) fullMix.set(ch.mixGains, ch.startFrame || 0);
     }
-    var useDeEss = modeB && !NSG.LEGACY_SOUND && (!opt || (!opt.rawSource && opt.studio !== false));
+    var useDeEss = modeB && !legacyVocalSound && (!opt || (!opt.rawSource && opt.studio !== false));
     return finalizeVocalOut(full, fullMix, useDeEss, sliceFid);
   };
   NSG.DSP.limitLookahead = limitLookahead;
   NSG.DSP.mixVocalTracks = mixVocalItems;
-
-  NSG.DSP.render = function (score, timbre, opt) {
-    opt = opt || {};
-    var tracks = (score && score.tracks) || [];
-    var hasVocalType = tracks.some(function (t) { return t && t.type === 'vocal'; });
-    var vocalTracks = hasVocalType
-      ? tracks.filter(function (t) { return t && t.type === 'vocal' && !t.muted && t.notes && t.notes.length; })
-      : (tracks[0] && !tracks[0].muted && tracks[0].notes && tracks[0].notes.length ? [tracks[0]] : []);
-    if (!vocalTracks.length) return { pcm: new Float32Array(Math.round(SR * 0.4)), sr: SR };
-    var items = vocalTracks.map(function (trk) {
-      var res = renderSingleVocal(trackRenderScore(score, trk), trk.timbre || timbre, opt);
-      return { pcm: res.pcm, vol: trk.vol, pan: trk.pan };
-    });
-    return mixVocalItems(items, SR, { headroom: opt.headroom === true });
-  };
 
   /* ---------- 伴奏渲染 ----------
      一套「合成乐队」：贝斯、铺底、电钢、拨弦、吉他（Karplus-Strong）、
@@ -7016,7 +7001,7 @@
 
   // The panel uses the same scheduler as rendering, without generating control frames or PCM.
   NSG.DSP.phonemeTimeline = function (score, timbre, opt) {
-    studioMode = modeB && !NSG.LEGACY_SOUND && !(opt && opt.studio === false);
+    studioMode = modeB && !legacyVocalSound && !(opt && opt.studio === false);
     var tm = NSG.TEMPO.map(score), built = buildEvents(score, timbre || NSG.defaultTimbre(), tm, score.lang, undefined, undefined, 'timingOnly');
     var phones = [], current = null, previous = null;
     built.ev.forEach(function (event) {
@@ -7213,7 +7198,7 @@
     }
   }
 
-  function finalizeAccompMix(left, right, SR, spaceProfile, legacySound) {
+  function finalizeAccompMix(left, right, SR, spaceProfile) {
     var total = left.length, TWO_PI = Math.PI * 2;
     if (spaceProfile) {
       // 5. Master Bus Vocal-Pocket EQ + Stereo-Linked Soft-Knee Glue Compressor
@@ -7273,28 +7258,20 @@
     var gg = pk > 0.92 ? 0.92 / pk : 1;
     var gDrive = gg * 1.02;
     var mono = new Float32Array(total);
-    if (legacySound) {
-      for (var i9L = 0; i9L < total; i9L++) {
-        left[i9L] = Math.tanh(left[i9L] * gDrive) * 0.97;
-        right[i9L] = Math.tanh(right[i9L] * gDrive) * 0.97;
-        mono[i9L] = (left[i9L] + right[i9L]) * 0.5;
-      }
-    } else {
-      for (var i9 = 0; i9 < total; i9++) {
-        var lv = left[i9], rv = right[i9];
-        if (lv === 0 && rv === 0) continue;
-        var xl = lv * gDrive, xl2 = xl * xl;
-        var yl = xl * (945 + (105 + xl2) * xl2) / (945 + (420 + 15 * xl2) * xl2) * 0.97;
-        left[i9] = yl;
-        if (lv === rv) {
-          right[i9] = yl;
-          mono[i9] = yl;
-        } else {
-          var xr = rv * gDrive, xr2 = xr * xr;
-          var yr = xr * (945 + (105 + xr2) * xr2) / (945 + (420 + 15 * xr2) * xr2) * 0.97;
-          right[i9] = yr;
-          mono[i9] = (yl + yr) * 0.5;
-        }
+    for (var i9 = 0; i9 < total; i9++) {
+      var lv = left[i9], rv = right[i9];
+      if (lv === 0 && rv === 0) continue;
+      var xl = lv * gDrive, xl2 = xl * xl;
+      var yl = xl * (945 + (105 + xl2) * xl2) / (945 + (420 + 15 * xl2) * xl2) * 0.97;
+      left[i9] = yl;
+      if (lv === rv) {
+        right[i9] = yl;
+        mono[i9] = yl;
+      } else {
+        var xr = rv * gDrive, xr2 = xr * xr;
+        var yr = xr * (945 + (105 + xr2) * xr2) / (945 + (420 + 15 * xr2) * xr2) * 0.97;
+        right[i9] = yr;
+        mono[i9] = (yl + yr) * 0.5;
       }
     }
     return { pcm: mono, channels: [left, right], sr: SR };
@@ -7310,16 +7287,15 @@
     return { effect: effect, left: bufL, right: bufR };
   };
 
-  NSG.DSP.finalizeAccomp = function (left, right, sr, spaceName, legacySound) {
-    var profile = (!legacySound && spaceName) ? ACCOMP_SPACE_PROFILES[spaceName] || null : null;
-    var wasmRes = NSG.VOCAL_WASM && NSG.VOCAL_WASM.finalizeAccomp && NSG.VOCAL_WASM.finalizeAccomp(left, right, sr, profile, !!legacySound);
+  NSG.DSP.finalizeAccomp = function (left, right, sr, spaceName) {
+    var profile = spaceName ? ACCOMP_SPACE_PROFILES[spaceName] || null : null;
+    var wasmRes = NSG.VOCAL_WASM && NSG.VOCAL_WASM.finalizeAccomp && NSG.VOCAL_WASM.finalizeAccomp(left, right, sr, profile);
     if (wasmRes) return wasmRes;
-    return finalizeAccompMix(left, right, sr, profile, !!legacySound);
+    return finalizeAccompMix(left, right, sr, profile);
   };
 
   NSG.DSP.renderAccomp = function (score, opt) {
     opt = opt || {};
-    var legacySound = opt.legacySound !== undefined ? !!opt.legacySound : !!NSG.LEGACY_SOUND;
     var SR = Number.isFinite(opt.sampleRate) ? Math.max(8000, Math.min(192000, Math.round(opt.sampleRate))) : 48000;
     var tm = NSG.TEMPO.map(score);
     var tracks = (score && score.tracks) || [];
@@ -7340,7 +7316,7 @@
     notes.forEach(function (n) { end = Math.max(end, tm.secOf(n.start + n.dur)); });
     var SPACE_PROFILES = ACCOMP_SPACE_PROFILES;
     var reqSpace = opt.space !== undefined ? opt.space : (trk.space || 'off');
-    var spaceName = (!legacySound && typeof reqSpace === 'string' && SPACE_PROFILES[reqSpace]) ? reqSpace : null;
+    var spaceName = (typeof reqSpace === 'string' && SPACE_PROFILES[reqSpace]) ? reqSpace : null;
     var spaceProfile = spaceName ? SPACE_PROFILES[spaceName] : null;
     var tailPad = spaceProfile ? 0.9 + spaceProfile.tailSec : 0.9;
     var total = Math.ceil(end * SR) + Math.round(SR * tailPad);
@@ -7445,7 +7421,7 @@
         wp[4] = Number.isFinite(wGate) ? wGate : -1;
         wp[5] = wGateFade; wp[6] = wMaxOut;
         wp[7] = (0x1234 + (wn * 2654435761 % 2147483647)) >>> 0;
-        wp[8] = legacySound ? 1 : 0;
+        wp[8] = 0; // WASM legacy accompaniment flag
         wp[9] = wLocalStart;
         wp[10] = wLg * wConstGain; wp[11] = wRg * wConstGain;
         wp[12] = wSnd ? wSnd.h : 0; wp[13] = wSnd ? wSnd.p : 0;
@@ -7603,7 +7579,7 @@
       if (noteRange) {
         return {
           offset: bufOffset, length: bufLen, total: total, sr: SR,
-          spaceName: spaceName, spb0: tm.spbAt(0), legacySound: legacySound,
+          spaceName: spaceName, spb0: tm.spbAt(0),
           left: wasmSess.readBus(0) || new Float32Array(bufLen),
           right: wasmSess.readBus(1) || new Float32Array(bufLen),
           hallL: wasmSess.readBus(3), hallR: wasmSess.readBus(4),
@@ -7612,7 +7588,7 @@
           chorusL: wasmSess.readBus(9), chorusR: wasmSess.readBus(10)
         };
       }
-      return wasmSess.finishFull(SR, tm.spbAt(0), spaceProfile, legacySound);
+      return wasmSess.finishFull(SR, tm.spbAt(0), spaceProfile);
     }
 
     var left = new Float32Array(bufLen), right = new Float32Array(bufLen);
@@ -7662,7 +7638,7 @@
       toneFilter.set(cymbal || (kind === 'perc' && rPitch === 55) ? 1400 : kind === 'clap' ? 650 : 450, 0.707);
       var metalFreq = [2137, 2873, 3593, 4217, 5279, 6343], metalPhases = [rnd(),rnd(),rnd(),rnd(),rnd(),rnd()];
       var base = kind === 'tom' ? Math.max(70, Math.min(260, 110 * Math.pow(2, (pitch - 43) / 24))) : 49;
-      if (!legacySound && kind !== 'clap') {
+      if (kind !== 'clap') {
         var invSr = 1 / SR, attDen = 1 / ((kind === 'crash' ? 0.003 : 0.0007) * SR), fadeDen = 1 / (SR * 0.012);
         var e1 = 1, d1 = 1, e2 = 1, d2 = 1, e3 = 1, d3 = 1, e4 = 1, d4 = 1;
         var mEnv = null, mDec = null, mStep = null, mCount = 0;
@@ -7783,51 +7759,15 @@
       }
       for (var i = 0; i < count; i++) {
         var t = i / SR, noise = noiseFilter.lp(rnd() * 2 - 1);
-        var bandNoise = noise - toneFilter.lp(noise), value = 0;
-        if (kind === 'kick') {
-          phase += (base + 100 * Math.exp(-t / 0.016)) / SR;
-          value = sinT(phase) * Math.exp(-t / 0.09) * 0.42 + noise * Math.exp(-t / 0.004) * 0.045;
-        } else if (kind === 'snare') {
-          phase += (175 + 45 * Math.exp(-t / 0.012)) / SR; phase2 += 315 / SR;
-          var wire = (1 - Math.exp(-t / 0.002)) * Math.exp(-t / (0.035 + 0.015 * vel));
-          value = (sinT(phase) * 0.19 + sinT(phase2) * 0.085) * Math.exp(-t / 0.045) +
-            bandNoise * wire * 0.24 + noise * Math.exp(-t / 0.003) * 0.04;
-        } else if (kind === 'tom') {
-          phase += base * (1 + 0.28 * Math.exp(-t / 0.022)) / SR;
-          value = (sinT(phase) * 0.29 + sinT(phase * 1.59) * Math.exp(-t / 0.045) * 0.07) * Math.exp(-t / 0.11) +
-            noise * Math.exp(-t / 0.006) * 0.03;
-        } else if (kind === 'rim') {
-          value = (sinT(t * 780) * 0.15 + sinT(t * 1730) * 0.09) * Math.exp(-t / 0.012) + bandNoise * Math.exp(-t / 0.002) * 0.025;
-        } else if (kind === 'clap') {
-          var bursts = 0;
-          for (var b = 0; b < 3; b++) {
-            var dt = t - b * 0.009;
-            if (dt >= 0) bursts += (1 - Math.exp(-dt / 0.0007)) * Math.exp(-dt / 0.0035);
-          }
-          var tailTime = Math.max(0, t - 0.018);
-          value = bandNoise * (bursts * 0.42 + (t > 0.018 ? (1 - Math.exp(-tailTime / 0.002)) * Math.exp(-tailTime / 0.027) * 0.19 : 0));
-        } else if (cymbal) {
-          var decay = kind === 'hat' ? 0.018 : kind === 'openhat' ? 0.07 : kind === 'ride' ? 0.18 : 0.22;
-          // Upper metal modes fade faster: the tail becomes darker, not just quieter.
-          var metal = 0;
-          for (var m = 0; m < metalFreq.length; m++) {
-            var hz = metalFreq[m] * (kind === 'ride' ? 0.74 : 1);
-            if (hz > SR * 0.43) continue;
-            metalPhases[m] += hz / SR;
-            metal += sinT(metalPhases[m]) * Math.exp(-t / (decay * (1.2 - m * 0.13))) / 6;
-          }
-          var air = bandNoise * Math.exp(-t / (decay * 0.62));
-          value = (metal * (kind === 'ride' ? 0.12 : 0.065) + air * (kind === 'crash' ? 0.12 : 0.075));
-          if (kind === 'ride') value += sinT(t * 1370) * Math.exp(-t / 0.11) * 0.022;
-          if (kind === 'openhat' && Number.isFinite(choke)) value *= Math.max(0, Math.min(1, (choke + 0.009 - t) / 0.009));
-        } else if (kind === 'perc' && Math.round(pitch) === 54) {
-          value = bandNoise * Math.exp(-t / 0.032) * 0.11 + (sinT(t * 4280) + sinT(t * 5910) * 0.7) * Math.exp(-t / 0.028) * 0.022;
-        } else if (kind === 'perc' && Math.round(pitch) === 56) {
-          value = (sinT(t * 560) + sinT(t * 845) * 0.75) * Math.exp(-t / 0.045) * 0.085 + bandNoise * Math.exp(-t / 0.004) * 0.03;
-        } else {
-          value = bandNoise * Math.exp(-t / 0.022) * 0.10 + sinT(t * 3100) * Math.exp(-t / 0.009) * 0.016;
+        var bandNoise = noise - toneFilter.lp(noise);
+        var bursts = 0;
+        for (var b = 0; b < 3; b++) {
+          var dt = t - b * 0.009;
+          if (dt >= 0) bursts += (1 - Math.exp(-dt / 0.0007)) * Math.exp(-dt / 0.0035);
         }
-        var attack = Math.min(1, t / (kind === 'crash' ? 0.003 : 0.0007));
+        var tailTime = Math.max(0, t - 0.018);
+        var value = bandNoise * (bursts * 0.42 + (t > 0.018 ? (1 - Math.exp(-tailTime / 0.002)) * Math.exp(-tailTime / 0.027) * 0.19 : 0));
+        var attack = Math.min(1, t / 0.0007);
         var fade = Math.min(1, (count - 1 - i) / (SR * 0.012));
         out[i] = value * attack * fade * vel;
       }
@@ -7840,50 +7780,32 @@
     /* 电贝斯：带限锯齿过低通（拨弦时张开、随即收拢）+ 正弦基音，音头带一点指弹声 */
     function voiceBass(out, maxOut, f, vel, len, gate, gateFade, rnd, p) {
       p = p || NSG.Instruments.get('bass').sound;
-      var i2, t, e, ph = 0;
+      var i2, e, ph = 0;
       var bF = makeSVF(), bRel = SR * p.release, bLen = Math.min(len + bRel, gate, maxOut) | 0, bNoise = 0;
       var bTau = p.tau ? Math.max(0.45, Math.min(4, p.tau * Math.pow(98 / f, 0.35))) : 0;
       var bMwah = p.mwah ? makeSVF() : null;
       if (bMwah) bMwah.set(Math.min(1400, f * 4.5 + 320), 2.8);
-      if (!legacySound) {
-        var bStep = f / SR, bHarmOn = !!(p.harmonic && f * 2 < SR * 0.45);
-        var eHarm = p.harmonic * vel, dHarm = Math.exp(-1 / (SR * 0.045));
-        var eEnv = 1, dEnv = Math.exp(-1 / (SR * (bTau || 0.3)));
-        var eScoopB = 1, dScoopB = Math.exp(-1 / (SR * 0.032));
-        var eNoise = p.noise, dNoise = Math.exp(-1 / (SR * 0.003)), cNoise = 1 - Math.exp(-TWO_PI * 1800 / SR);
-        var attInv = 1 / (SR * p.attack), noiseEnd = SR * 0.012, finB = Number.isFinite(gate), gB = vel * p.gain;
-        for (i2 = 0; i2 < bLen; i2++) {
-          var stepNow = p.scoop ? bStep * (1 + p.scoop * eScoopB) : bStep;
-          ph += stepNow; if (ph >= 1) ph -= 1;
-          if ((i2 & 15) === 0) bF.set(f * 1.8 + (250 + p.cutoff * vel) * Math.exp(-(i2 / SR) / 0.07), p.resonance || 1.2);
-          var bWave0 = polySaw(ph, stepNow) + (p.square ? pulse(ph, 0.35, stepNow) * p.square : 0);
-          var bX0 = bF.lp(bWave0) * 0.62 + sinT(ph) * 0.5;
-          if (bMwah) { bMwah.lp(bWave0); bX0 += bMwah.bp * p.mwah * (1 - eScoopB) * 0.55; }
-          if (bHarmOn) { bX0 += sinT(ph * 2) * eHarm; eHarm *= dHarm; }
-          if (i2 < noiseEnd) { var bN0 = rnd() * 2 - 1; bNoise += (bN0 - bNoise) * cNoise; bX0 += (bN0 - bNoise) * eNoise; eNoise *= dNoise; }
-          var attB = i2 * attInv; if (attB > 1) attB = 1;
-          e = attB * (bTau ? eEnv : 0.72 + 0.28 * eEnv);
-          eEnv *= dEnv; eScoopB *= dScoopB;
-          if (i2 > len) e *= Math.max(0, 1 - (i2 - len) / bRel);
-          if (finB) e *= Math.min(1, (gate - i2) / gateFade);
-          out[i2] = bX0 * e * gB;
-        }
-        return bLen;
-      }
+      var bStep = f / SR, bHarmOn = !!(p.harmonic && f * 2 < SR * 0.45);
+      var eHarm = p.harmonic * vel, dHarm = Math.exp(-1 / (SR * 0.045));
+      var eEnv = 1, dEnv = Math.exp(-1 / (SR * (bTau || 0.3)));
+      var eScoopB = 1, dScoopB = Math.exp(-1 / (SR * 0.032));
+      var eNoise = p.noise, dNoise = Math.exp(-1 / (SR * 0.003)), cNoise = 1 - Math.exp(-TWO_PI * 1800 / SR);
+      var attInv = 1 / (SR * p.attack), noiseEnd = SR * 0.012, finB = Number.isFinite(gate), gB = vel * p.gain;
       for (i2 = 0; i2 < bLen; i2++) {
-        t = i2 / SR;
-        var scoopL = p.scoop ? 1 + p.scoop * Math.exp(-t / 0.032) : 1;
-        var bStepL = f * scoopL / SR; ph += bStepL; if (ph >= 1) ph -= 1;
-        if ((i2 & 15) === 0) bF.set(f * 1.8 + (250 + p.cutoff * vel) * Math.exp(-t / 0.07), p.resonance || 1.2);
-        var bWave = polySaw(ph, bStepL) + (p.square ? pulse(ph, 0.35, bStepL) * p.square : 0);
-        var bX = bF.lp(bWave) * 0.62 + sinT(ph) * 0.5;
-        if (bMwah) { bMwah.lp(bWave); bX += bMwah.bp * p.mwah * (1 - Math.exp(-t / 0.032)) * 0.55; }
-        if (p.harmonic && f * 2 < SR * 0.45) bX += sinT(ph * 2) * p.harmonic * vel * Math.exp(-t / 0.045);
-        if (i2 < SR * 0.012) { var bN = rnd() * 2 - 1; bNoise += (bN - bNoise) * (1 - Math.exp(-TWO_PI * 1800 / SR)); bX += (bN - bNoise) * p.noise * Math.exp(-t / 0.003); }
-        e = Math.min(1, i2 / (SR * p.attack)) * (bTau ? Math.exp(-t / bTau) : 0.72 + 0.28 * Math.exp(-t / 0.3));
+        var stepNow = p.scoop ? bStep * (1 + p.scoop * eScoopB) : bStep;
+        ph += stepNow; if (ph >= 1) ph -= 1;
+        if ((i2 & 15) === 0) bF.set(f * 1.8 + (250 + p.cutoff * vel) * Math.exp(-(i2 / SR) / 0.07), p.resonance || 1.2);
+        var bWave0 = polySaw(ph, stepNow) + (p.square ? pulse(ph, 0.35, stepNow) * p.square : 0);
+        var bX0 = bF.lp(bWave0) * 0.62 + sinT(ph) * 0.5;
+        if (bMwah) { bMwah.lp(bWave0); bX0 += bMwah.bp * p.mwah * (1 - eScoopB) * 0.55; }
+        if (bHarmOn) { bX0 += sinT(ph * 2) * eHarm; eHarm *= dHarm; }
+        if (i2 < noiseEnd) { var bN0 = rnd() * 2 - 1; bNoise += (bN0 - bNoise) * cNoise; bX0 += (bN0 - bNoise) * eNoise; eNoise *= dNoise; }
+        var attB = i2 * attInv; if (attB > 1) attB = 1;
+        e = attB * (bTau ? eEnv : 0.72 + 0.28 * eEnv);
+        eEnv *= dEnv; eScoopB *= dScoopB;
         if (i2 > len) e *= Math.max(0, 1 - (i2 - len) / bRel);
-        if (Number.isFinite(gate)) e *= Math.min(1, (gate - i2) / gateFade);
-        out[i2] = bX * e * vel * p.gain;
+        if (finB) e *= Math.min(1, (gate - i2) / gateFade);
+        out[i2] = bX0 * e * gB;
       }
       return bLen;
     }
@@ -8005,7 +7927,7 @@
         ph += aS; if (ph >= 1) ph -= 1; ph2 += aS2; if (ph2 >= 1) ph2 -= 1;
         if ((i2 & 15) === 0) aF.set(Math.min(9000, f * 1.3 + (1500 + 5500 * vel) * Math.exp(-t / 0.055)), 2.4);
         var aX = aF.lp(polySaw(ph, aS) * 0.6 + pulse(ph2, 0.5, aS2) * 0.4);
-        e = Math.min(1, i2 / (SR * 0.002)) * (legacySound ? Math.exp(-t / 0.28) : eEnv);
+        e = Math.min(1, i2 / (SR * 0.002)) * eEnv;
         eEnv *= dEnv;
         if (i2 > len) e *= Math.max(0, 1 - (i2 - len) / aRel);
         if (finA) e *= Math.min(1, (gate - i2) / gateFade);
@@ -8181,7 +8103,7 @@
         ph += brS; if (ph >= 1) ph -= 1;
         ph2 += brS * 1.004; if (ph2 >= 1) ph2 -= 1;
         var brX = brF.lp(polySaw(ph, brS) + polySaw(ph2, brS * 1.004) * 0.6);
-        e = brA * (0.82 + 0.18 * (legacySound ? Math.exp(-t / 0.2) : eBr));
+        e = brA * (0.82 + 0.18 * eBr);
         eBr *= dBr;
         if (i2 > len) e *= Math.max(0, 1 - (i2 - len) / brRel);
         if (finBr) e *= Math.min(1, (gate - i2) / gateFade);
@@ -8197,14 +8119,14 @@
       var limit = Math.min(maxOut, len + release, gate) | 0, attack = Math.min(SR * 0.018, len * 0.25);
       var finL = Number.isFinite(gate), gL = vel * 0.13, eScoop = 1, dScoop = Math.exp(-1 / (SR * 0.025)), eBody = 1, dBody = Math.exp(-1 / (SR * 0.18));
       for (var i = 0; i < limit; i++) {
-        var t = i / SR, vibrato = 0.0028 * Math.min(1, Math.max(0, t - 0.22) / 0.25) * (legacySound ? Math.sin(TWO_PI * 5.2 * t) : sinT(5.2 * t));
-        var scoop = legacySound ? Math.exp(-t / 0.025) : eScoop;
+        var t = i / SR, vibrato = 0.0028 * Math.min(1, Math.max(0, t - 0.22) / 0.25) * sinT(5.2 * t);
+        var scoop = eScoop;
         var step = f * (1 - 0.009 * scoop + vibrato) / SR, detune = step * 1.002;
         p0 = (p0 + step) % 1; p1 = (p1 + detune) % 1;
         if ((i & 15) === 0) filter.set(Math.min(6500, f * (2.5 + 2 * vel) + 900 * Math.exp(-t / 0.12)), 0.8);
-        var pwmMod = legacySound ? Math.sin(TWO_PI * 0.7 * t) : sinT(0.7 * t);
+        var pwmMod = sinT(0.7 * t);
         var x = pulse(p0, 0.42 + 0.025 * pwmMod, step) * 0.48 + polySaw(p1, detune) * 0.32 + sinT(p0) * 0.3;
-        var env = Math.min(1, i / Math.max(1, attack)) * (0.82 + 0.18 * (legacySound ? Math.exp(-t / 0.18) : eBody));
+        var env = Math.min(1, i / Math.max(1, attack)) * (0.82 + 0.18 * eBody);
         eScoop *= dScoop; eBody *= dBody;
         if (i > len) env *= Math.max(0, 1 - (i - len) / release);
         if (finL) env *= Math.min(1, (gate - i) / gateFade);
@@ -8246,7 +8168,7 @@
           sample += mode.im * (mode.fast + mode.slow);
           mode.fast *= mode.fastDecay; mode.slow *= mode.slowDecay;
         }
-        if (i < hamEnd) { var hit = rnd() * 2 - 1; hammer += (hit - hammer) * cHam; sample += hammer * (legacySound ? hamScale * vel * Math.exp(-i / (SR * 0.0025)) : eHam); eHam *= dHam; }
+        if (i < hamEnd) { var hit = rnd() * 2 - 1; hammer += (hit - hammer) * cHam; sample += hammer * eHam; eHam *= dHam; }
         var env = Math.min(1, i / (SR * 0.002));
         if (i > len) env *= Math.max(0, 1 - (i - len) / release);
         if (finP) env *= Math.min(1, (gate - i) / gateFade);
@@ -8371,7 +8293,7 @@
           var frequency = kind === 'chipArp' ? NSG.mtof(tones[Math.floor(t * 50) % tones.length]) : f;
           if (pwmLead) frequency *= 1 + 0.011 * Math.min(1, Math.max(0, t - 0.15) / 0.2) * sinT(5.6 * t);
           if (chipKick) {
-            var kfEnv = legacySound ? Math.exp(-t / (kind === 'chipKick' ? 0.018 : 0.025)) : eKickF;
+            var kfEnv = eKickF;
             frequency = kind === 'chipKick' ? 42 + 155 * kfEnv : NSG.mtof(note.pitch - 9) * (1 + 0.7 * kfEnv);
             eKickF *= dKickF;
           }
@@ -8397,7 +8319,7 @@
             value = pulse((ph + width * 0.5) % 1, width, step);
           }
           e = Math.min(1, i2 / (SR * 0.003)) * Math.min(1, (len - i2) / (SR * 0.008));
-          var cEnv = legacySound ? Math.exp(-t / (chipNoise ? decay : chipKick ? 0.085 : 0.12)) : eChip;
+          var cEnv = eChip;
           eChip *= dChip;
           if (chipNoise || chipKick) e *= cEnv;
           else if (kind !== 'chipTriangle') e *= 0.72 + 0.28 * cEnv;
@@ -8441,7 +8363,7 @@
           var reed = polySaw(ph, f / SR) * 0.6 + pulse(ph, 0.3, f / SR) * 0.5 + polySaw(ph2, f * 1.0058 / SR) * 0.6 +
             pulse(ph2, 0.3, f * 1.0058 / SR) * 0.5 + polySaw(ph3, f * 0.5 / SR) * 0.35;
           aLP += (reed - aLP) * cAcc;
-          e = Math.min(1, i2 / (SR * 0.025)) * Math.min(1, (len - i2) / (SR * 0.03)) * (0.92 + 0.08 * (legacySound ? Math.sin(TWO_PI * 4.5 * t) : sinT(4.5 * t)));
+          e = Math.min(1, i2 / (SR * 0.025)) * Math.min(1, (len - i2) / (SR * 0.03)) * (0.92 + 0.08 * sinT(4.5 * t));
           out[i2] = aLP * e * gAcc;
         }
         usedLen = accLen;
@@ -8478,10 +8400,10 @@
             tuRoll *= tuBright;
           }
           tuAir += ((rnd() * 2 - 1) - tuAir) * cTuAir;
-          e = tuRise * tuOff * tuOff * (0.93 + 0.07 * (legacySound ? Math.exp(-t / 0.18) : eTu1)) *
+          e = tuRise * tuOff * tuOff * (0.93 + 0.07 * eTu1) *
             (1 + 0.009 * sinT(t * 1.8 + tuPhase));
           if (finTu) e *= Math.min(1, (gate - i2) / gateFade);
-          out[i2] = (tuTone + tuAir * (0.012 + 0.025 * (legacySound ? Math.exp(-t / 0.045) : eTu2))) * e * gTu;
+          out[i2] = (tuTone + tuAir * (0.012 + 0.025 * eTu2)) * e * gTu;
           eTu1 *= dTu1; eTu2 *= dTu2;
         }
         usedLen = tuLen;
@@ -8553,7 +8475,7 @@
     if (noteRange) {
       return {
         offset: bufOffset, length: bufLen, total: total, sr: SR,
-        spaceName: spaceName, spb0: tm.spbAt(0), legacySound: legacySound,
+        spaceName: spaceName, spb0: tm.spbAt(0),
         left: left, right: right,
         hallL: hallL || null, hallR: hallR || null,
         plateL: plateL || null, plateR: plateR || null,
@@ -8575,99 +8497,64 @@
       if (hasSig(hallL, hallR)) runAccompSpaceEffect('hall', hallL, hallR, left, right, SR, spaceProfile, spbD);
     }
 
-    return finalizeAccompMix(left, right, SR, spaceProfile, legacySound);
+    return finalizeAccompMix(left, right, SR, spaceProfile);
   };
 
   return NSG.DSP;
   }
-  NSG.LEGACY_SOUND = !!NSG.LEGACY_SOUND;
-  NSG.setLegacySound = function (flag) {
-    NSG.LEGACY_SOUND = !!flag;
-    return NSG.LEGACY_SOUND;
+  NSG.normalizeVocalEngine = function (engine) {
+    return engine === 'dsp-0' ? 'dsp-0' : 'expressive';
   };
-  var standard = createEngine(NSG, 16000), legacyRender = standard.render, legacyRenderTrack = standard.renderTrack,
-    legacyPlanVocalSlices = standard.planVocalSlices, legacyRenderVocalSlice = standard.renderVocalSlice,
-    legacyFinalizeVocalSlices = standard.finalizeVocalSlices,
-    legacyControlFrames = standard.controlFrames, legacyPhonemeTimeline = standard.phonemeTimeline,
-    highDefinition = null, previousHD = null;
-  function hdEngine(opt) {
-    var calibrated = !opt || opt.modeBCalibration !== false;
-    if (calibrated ? !highDefinition : !previousHD) {
+  var standard = createEngine(NSG, 16000, false, false);
+  var dsp = NSG.DSP = Object.assign({}, standard);
+  var vocalEngines = new Map();
+
+  function vocalDSP(opt, trk) {
+    var selected = trk && trk.vocalEngine !== undefined ? trk.vocalEngine : opt && opt.vocalEngine;
+    var legacy = NSG.normalizeVocalEngine(selected) === 'dsp-0';
+    var hd = !!(opt && opt.hd === true);
+    if (!hd && !legacy) return standard;
+    var calibrated = hd && opt.modeBCalibration !== false;
+    var key = [hd, calibrated, legacy].join(':');
+    if (!vocalEngines.has(key)) {
       var isolated = Object.create(NSG);
       isolated.DSP = {};
-      var engine = createEngine(isolated, 48000, calibrated);
-      if (calibrated) highDefinition = engine; else previousHD = engine;
+      vocalEngines.set(key, createEngine(isolated, hd ? 48000 : 16000, calibrated, legacy));
     }
-    return calibrated ? highDefinition : previousHD;
+    return vocalEngines.get(key);
   }
-  standard.render = function (score, timbre, opt) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyRender(score, timbre, opt);
-      return hdEngine(opt).render(score, timbre, opt);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+
+  dsp.activeVocalTracks = function (score) {
+    var tracks = (score && score.tracks) || [];
+    var hasVocalType = tracks.some(function (t) { return t && t.type === 'vocal'; });
+    return hasVocalType
+      ? tracks.filter(function (t) { return t && t.type === 'vocal' && !t.muted && t.notes && t.notes.length; })
+      : (tracks[0] && !tracks[0].muted && tracks[0].notes && tracks[0].notes.length ? [tracks[0]] : []);
   };
-  standard.renderTrack = function (score, trk, timbre, opt) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyRenderTrack(score, trk, timbre, opt);
-      return hdEngine(opt).renderTrack(score, trk, timbre, opt);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.render = function (score, timbre, opt) {
+    opt = opt || {};
+    var items = dsp.activeVocalTracks(score).map(function (trk) {
+      var res = dsp.renderTrack(score, trk, timbre, opt);
+      return { pcm: res.pcm, vol: trk.vol, pan: trk.pan };
+    });
+    return dsp.mixVocalTracks(items, opt.hd === true ? 48000 : 16000, { headroom: opt.headroom === true });
   };
-  standard.planVocalSlices = function (score, trk, timbre, opt, maxSlices) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyPlanVocalSlices(score, trk, timbre, opt, maxSlices);
-      return hdEngine(opt).planVocalSlices(score, trk, timbre, opt, maxSlices);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.renderTrack = function (score, trk, timbre, opt) {
+    return vocalDSP(opt, trk).renderTrack(score, trk, timbre, opt);
   };
-  standard.renderVocalSlice = function (score, trk, timbre, opt, sliceRange) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyRenderVocalSlice(score, trk, timbre, opt, sliceRange);
-      return hdEngine(opt).renderVocalSlice(score, trk, timbre, opt, sliceRange);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.planVocalSlices = function (score, trk, timbre, opt, maxSlices) {
+    return vocalDSP(opt, trk).planVocalSlices(score, trk, timbre, opt, maxSlices);
   };
-  standard.finalizeVocalSlices = function (chunks, total, mixGains, opt) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyFinalizeVocalSlices(chunks, total, mixGains, opt);
-      return hdEngine(opt).finalizeVocalSlices(chunks, total, mixGains, opt);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.renderVocalSlice = function (score, trk, timbre, opt, sliceRange) {
+    return vocalDSP(opt, trk).renderVocalSlice(score, trk, timbre, opt, sliceRange);
   };
-  standard.controlFrames = function (score, timbre, opt) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyControlFrames(score, timbre, opt);
-      return hdEngine(opt).controlFrames(score, timbre, opt);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.finalizeVocalSlices = function (chunks, total, mixGains, opt) {
+    return vocalDSP(opt).finalizeVocalSlices(chunks, total, mixGains, opt);
   };
-  standard.phonemeTimeline = function (score, timbre, opt) {
-    var prev = NSG.LEGACY_SOUND;
-    if (opt && opt.legacySound !== undefined) NSG.LEGACY_SOUND = !!opt.legacySound;
-    try {
-      if (!opt || opt.hd !== true) return legacyPhonemeTimeline(score, timbre, opt);
-      return hdEngine(opt).phonemeTimeline(score, timbre, opt);
-    } finally {
-      NSG.LEGACY_SOUND = prev;
-    }
+  dsp.controlFrames = function (score, timbre, opt) {
+    return vocalDSP(opt, score.tracks && score.tracks[0]).controlFrames(score, timbre, opt);
+  };
+  dsp.phonemeTimeline = function (score, timbre, opt) {
+    return vocalDSP(opt, score.tracks && score.tracks[0]).phonemeTimeline(score, timbre, opt);
   };
 })(typeof window !== 'undefined' ? window : global);

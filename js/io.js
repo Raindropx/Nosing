@@ -3868,6 +3868,12 @@
 
   /* ---------------- 工程文件 ---------------- */
   IO.saveProject = function (score, timbre, mix) {
+    if (score && Array.isArray(score.tracks)) {
+      score = Object.assign({}, score, { tracks: score.tracks.map(function (track) {
+        if (!track || track.type !== 'vocal') return track;
+        return Object.assign({}, track, { vocalEngine: NSG.normalizeVocalEngine(track.vocalEngine) });
+      }) });
+    }
     return JSON.stringify({
       format: 'NSG-SCORE',
       version: 2,
@@ -3882,7 +3888,9 @@
     if (j.format !== 'NSG-SCORE') throw new Error('不是 NSG 工程文件');
     var tracks = j.score && Array.isArray(j.score.tracks) ? j.score.tracks : [];
     tracks.forEach(function (track) {
-      if (!track || !Array.isArray(track.notes)) return;
+      if (!track) return;
+      if (track.type === 'vocal') track.vocalEngine = NSG.normalizeVocalEngine(track.vocalEngine);
+      if (!Array.isArray(track.notes)) return;
       track.notes.forEach(function (note) {
         if (!note || note.effortPoints === undefined) return;
         var points = NSG.TUNING.effortPoints(note.effortPoints);

@@ -14,6 +14,7 @@
         if (t.lang) o.lang = t.lang;
         if (t.phonemizer !== undefined) o.phonemizer = t.phonemizer;
         if (t.timbre) o.timbre = t.timbre;
+        if (!t.muted) o.vocalEngine = NSG.normalizeVocalEngine(t.vocalEngine);
         if (typeof t.vol === 'number' && isFinite(t.vol) && Math.abs(t.vol - 1) >= 0.00005) o.vol = Math.round(t.vol * 10000) / 10000;
         if (typeof t.pan === 'number' && isFinite(t.pan) && Math.abs(t.pan) >= 0.0005) o.pan = Math.round(t.pan * 1000) / 1000;
         return o;
@@ -61,7 +62,6 @@
   }
   function vocalKey(score, timbre, raw, hd, waveguide, highPolish) {
     var key = { score: scorePart(score, 'vocal'), timbre: timbre, rawSource: !!raw, hd: hd === true };
-    if (NSG.LEGACY_SOUND) key.legacySound = true;
     if (hd === true && !raw) {
       var wg = normWaveguideKey(waveguide);
       if (wg !== undefined) key.modeBFricWaveguide = wg;
@@ -72,7 +72,6 @@
   }
   function accompKey(score) {
     var key = { score: scorePart(score, 'inst') };
-    if (NSG.LEGACY_SOUND) key.legacySound = true;
     return JSON.stringify(key);
   }
   function jobDictLangs(type, data) {
@@ -98,13 +97,6 @@
       for (var k = 0; k < keys.length; k++) collectTransfers(value[keys[k]], buffers);
     }
   }
-  function activeVocalTracksOf(score) {
-    var tracks = (score && score.tracks) || [];
-    var hasVocalType = tracks.some(function (t) { return t && t.type === 'vocal'; });
-    return hasVocalType
-      ? tracks.filter(function (t) { return t && t.type === 'vocal' && !t.muted && t.notes && t.notes.length; })
-      : (tracks[0] && !tracks[0].muted && tracks[0].notes && tracks[0].notes.length ? [tracks[0]] : []);
-  }
   function dryTrackKeyOf(score, trk, timbre, opt) {
     return JSON.stringify({
       tempo: score.tempo, tempos: score.tempos, notes: trk.notes,
@@ -113,7 +105,7 @@
       phonemizer: trk.phonemizer !== undefined ? trk.phonemizer : score.phonemizer,
       timbre: trk.timbre || timbre,
       rawSource: !!opt.rawSource, hd: opt.hd === true,
-      legacySound: !!(opt.legacySound || NSG.LEGACY_SOUND),
+      vocalEngine: NSG.normalizeVocalEngine(trk.vocalEngine),
       modeBFricWaveguide: opt.modeBFricWaveguide,
       modeBHighPolish: opt.modeBHighPolish
     });
@@ -135,7 +127,7 @@
   var tuneSessions = new Map(), tuneSessionSerial = 0;
   function renderVocalWithCache(score, timbre, opt) {
     if (!NSG.DSP.renderTrack || !NSG.DSP.mixVocalTracks) return NSG.DSP.render(score, timbre, opt);
-    var vocalTracks = activeVocalTracksOf(score);
+    var vocalTracks = NSG.DSP.activeVocalTracks(score);
     if (!vocalTracks.length) return NSG.DSP.render(score, timbre, opt);
     var items = vocalTracks.map(function (trk) {
       var k = dryTrackKeyOf(score, trk, timbre, opt);
@@ -172,7 +164,6 @@
     var start = performance.now(), result;
     if (type === 'vocal') {
       var audio = renderVocalWithCache(data.score, data.timbre, { rawSource: data.rawSource, hd: data.hd,
-        legacySound: data.legacySound,
         modeBFricWaveguide: data.modeBFricWaveguide, modeBHighPolish: data.modeBHighPolish,
         headroom: data.headroom === true });
       var levels = meter(audio.channels || [audio.pcm], audio.sr);
@@ -214,12 +205,12 @@
         harmonics: data.f0 > 0 ? NSG.AN.harmonics(data.pcm, data.f0, 16, data.sr) : null
       };
     } else if (type === 'accomp') {
-      var acc = NSG.DSP.renderAccomp(data.score, { legacySound: data.legacySound, space: data.space });
+      var acc = NSG.DSP.renderAccomp(data.score, { space: data.space });
       var accLevels = acc ? meter(acc.channels, acc.sr) : { peak: 0, env: null };
       result = { audio: acc, peak: accLevels.peak, env: accLevels.env };
     } else if (type === 'accompSlice') {
       result = NSG.DSP.renderAccomp(data.score, {
-        legacySound: data.legacySound, space: data.space, noteRange: data.noteRange
+        space: data.space, noteRange: data.noteRange
       }) || { empty: true };
     } else if (type === 'accompSpace') {
       result = NSG.DSP.runAccompSpace(data.effect, data.left, data.right, data.sr, data.spaceName, data.spb0);
@@ -229,7 +220,7 @@
         var wl = wetList[wi].left, wr = wetList[wi].right;
         for (var si = 0; si < leftF.length; si++) { leftF[si] += wl[si]; rightF[si] += wr[si]; }
       }
-      var accF = NSG.DSP.finalizeAccomp(leftF, rightF, data.sr, data.spaceName, data.legacySound);
+      var accF = NSG.DSP.finalizeAccomp(leftF, rightF, data.sr, data.spaceName);
       var accFLevels = accF ? meter(accF.channels, accF.sr) : { peak: 0, env: null };
       result = { audio: accF, peak: accFLevels.peak, env: accFLevels.env };
     } else if (type === 'extract') {
@@ -268,7 +259,7 @@
         var sortedNotes = notes.slice().sort(function (a, b) { return a.start - b.start; });
         var targetSet = new Set(targets);
         var balState = (startOpts.vel !== false && tCount && NSG.TUNING.prepareBalance)
-          ? NSG.TUNING.prepareBalance(sortedNotes, trScore, styleObj, targetSet, startOpts.hd)
+          ? NSG.TUNING.prepareBalance(sortedNotes, trScore, styleObj, targetSet, startOpts.hd, tr && tr.vocalEngine)
           : null;
         if (!balState || !balState.passes.length) {
           result = { done: true, count: tCount, notes: notes, pit: tr.pit || [] };
@@ -521,17 +512,18 @@
     }));
     if (this.closed || this.active !== job) throw cancelled();
     return this._callSlot(0, 'vocalFinalizeTrack', {
-      chunks: chunks, total: 0, mixGains: null, opt: opt
+      chunks: chunks, total: 0, mixGains: null,
+      opt: Object.assign({}, opt, { vocalEngine: trk.vocalEngine })
     }, true);
   };
   Client.prototype._runVocalParallel = async function (job) {
     var start = performance.now(), data = job.data;
     var opt = {
-      rawSource: data.rawSource, hd: data.hd, legacySound: data.legacySound,
+      rawSource: data.rawSource, hd: data.hd,
       modeBFricWaveguide: data.modeBFricWaveguide, modeBHighPolish: data.modeBHighPolish,
       headroom: data.headroom === true
     };
-    var vocalTracks = activeVocalTracksOf(data.score);
+    var vocalTracks = NSG.DSP.activeVocalTracks(data.score);
     if (!vocalTracks.length) {
       var emptyRes = await this._callSlot(0, 'vocal', data, false);
       emptyRes.mode = 'worker';
@@ -605,7 +597,7 @@
       var a = Math.floor(noteCount * w / W), b = Math.floor(noteCount * (w + 1) / W);
       if (b <= a) continue;
       slicePromises.push(this._callSlot(w, 'accompSlice', {
-        score: data.score, legacySound: data.legacySound, space: data.space, noteRange: [a, b]
+        score: data.score, space: data.space, noteRange: [a, b]
       }, false));
     }
     var slices = await Promise.all(slicePromises);
@@ -615,7 +607,6 @@
       return { audio: null, peak: 0, env: null, milliseconds: performance.now() - start, backend: 'wasm', mode: 'worker-pool' };
     }
     var total = valid[0].total, sr = valid[0].sr, spaceName = valid[0].spaceName, spb0 = valid[0].spb0;
-    var legacySound = !!valid[0].legacySound;
     var left = new Float32Array(total), right = new Float32Array(total), mainEnd = 0;
     var busNames = ['hall', 'plate', 'delay', 'chorus'];
     var buses = {}, busEnds = { hall: 0, plate: 0, delay: 0, chorus: 0 };
@@ -663,7 +654,7 @@
       }
     }
     var out = await this._callSlot(0, 'accompFinalize', {
-      left: left, right: right, wetList: wetList, sr: sr, spaceName: spaceName, legacySound: legacySound
+      left: left, right: right, wetList: wetList, sr: sr, spaceName: spaceName
     }, true);
     out.milliseconds = performance.now() - start;
     out.mode = 'worker-pool';

@@ -1179,9 +1179,16 @@
     return (pct < 0 ? 'L' : 'R') + Math.abs(pct);
   }
 
+  function syncVocalEngine(track) {
+    var engine = NSG.normalizeVocalEngine(track && track.vocalEngine);
+    $('#vocalEngineSel').value = engine;
+    if (roll) roll.vocalEngine = engine;
+  }
+
   function syncActiveTrackToUI() {
     var tr = activeVocalTrack();
     if (!tr) return;
+    syncVocalEngine(tr);
     if (tr.timbre) state.timbre = tr.timbre;
     else if (vocalTrackIndices(state.score).length > 1) tr.timbre = state.timbre;
     state.presetDirty = !!tr.presetDirty;
@@ -2212,7 +2219,7 @@
       stopPlay();
       state.hd = !state.hd;
       state.dirty = true;
-      syncQuality(); drawCurve();
+      syncQuality(); roll.draw(); syncInspector(); drawCurve();
       renderAndAnalyze(0);
       setStatus(t(state.hd ? 'ui.hdOnStatus' : 'ui.hdOffStatus', null, state.hd ? '模式B已开启 · 原生 48kHz · 正在重新渲染' : '已切回既有 16kHz 合成 · 正在重新渲染'));
     });
@@ -2404,6 +2411,18 @@
 
     bindMixer();
     bindLayerControls();
+    $('#vocalEngineSel').addEventListener('change', function () {
+      var track = activeVocalTrack();
+      var engine = NSG.normalizeVocalEngine(this.value);
+      if (!track || engine === NSG.normalizeVocalEngine(track.vocalEngine)) return;
+      if (state.playing || playPending) stopPlay();
+      track.vocalEngine = engine;
+      syncVocalEngine(track);
+      state.dirty = true;
+      roll.draw(); syncInspector();
+      renderAndAnalyze(0);
+      setStatus(t('ui.vocalEngineChanged', { engine: this.options[this.selectedIndex].textContent }, '已切换当前人声轨引擎'));
+    });
     $('#rawChk').addEventListener('change', function () {
       state.rawSrc = this.checked;
       state.dirty = true;
@@ -3868,6 +3887,7 @@
     return JSON.stringify(base);
   }
   function syncQuality() {
+    if (roll) roll.hd = state.hd;
     state.hifiWaveguide = normHifiAmount(state.hifiWaveguide, 1);
     state.hifiHighPolish = normHifiAmount(state.hifiHighPolish, 1);
     $('#hdVoice').classList.toggle('active', state.hd);
@@ -4402,7 +4422,8 @@
         tempo: roll.tempo || (state.score && state.score.tempo) || 120,
         tempos: roll.tempos || (state.score && state.score.tempos),
         tracks: [{ type: 'vocal', notes: roll.notes }]
-      }, roll.timbre || state.timbre || (NSG.defaultTimbre && NSG.defaultTimbre())) : null);
+      }, roll.timbre || state.timbre || (NSG.defaultTimbre && NSG.defaultTimbre()),
+        { hd: state.hd, vocalEngine: roll.vocalEngine }) : null);
     if (timeline && timeline.phones && timeline.phones.length && timeline.tm) {
       var sounding = timeline.phones.filter(function (p) { return p.phone !== 'SP'; });
       var list = sounding.length ? sounding : timeline.phones;
@@ -5309,6 +5330,7 @@
         lang: tLang,
         phonemizer: tPh,
         timbre: tTimbre,
+        vocalEngine: NSG.normalizeVocalEngine(tr.vocalEngine),
         presetDirty: false,
         notes: norm
       };
@@ -5440,6 +5462,7 @@
             lang: tr.lang || (p.score && p.score.lang) || 'zh',
             phonemizer: tr.phonemizer !== undefined ? tr.phonemizer : (p.score && p.score.phonemizer),
             timbre: tr.timbre || p.timbre,
+            vocalEngine: tr.vocalEngine,
             vol: tr.vol, pan: tr.pan, muted: !!tr.muted
           };
         })
@@ -6470,33 +6493,11 @@
 
   /* ---------------- 关于 ---------------- */
   function openAbout() {
-    var m = modal(t('about.title', null, '关于 NSG 歌声合成器'),
+    modal(t('about.title', null, '关于 NSG 歌声合成器'),
       '<h3>' + t('about.heading', null, 'NSG 歌声合成器 V10') + '</h3>' +
       '<p>' + t('about.p1', null, '发声方法：先算出没有滤波的声带音——最多 64 阶倍频振幅叠加（表内 16 阶给定，表外按 −12dB/oct 续接），各阶固定随机相位；再让它穿过口腔与鼻腔的共振腔。口腔用六级共振峰级联（F1–F6，各自带中心频率与带宽，F4/F5/F6 位置由参数块单独给出），鼻腔以极点＋零点支路并联耦合；清擦音单独走并行噪声通道，最后叠加回主干，出口再过一级唇端辐射（+6dB/oct）。') + '</p>' +
-      '<p>' + t('about.p2', null, '人声默认为 16kHz 单声道；工具栏“模式B”可切换至原生 48kHz 合成。') + '</p>' +
-      '<div class="row2" style="margin-top:10px"><label class="tl"><input type="checkbox" id="legacySoundToggle"' +
-        (NSG.LEGACY_SOUND ? ' checked' : '') + '> ' +
-        t('about.legacySound', null, '兼容旧版音色细节（撤销引擎声学微调，恢复优化前听感）') +
-        '</label></div>',
+      '<p>' + t('about.p2', null, '人声默认为 16kHz 单声道；工具栏“模式B”可切换至原生 48kHz 合成。') + '</p>',
       '<button class="abtn" data-close>' + t('common.gotIt', null, '知道了') + '</button>');
-    var legacyChk = $('#legacySoundToggle', m.el);
-    if (legacyChk) {
-      legacyChk.onchange = function () {
-        var on = !!this.checked;
-        if (NSG.setLegacySound) NSG.setLegacySound(on);
-        try {
-          if (on) localStorage.setItem('nsg.legacySound', '1');
-          else localStorage.removeItem('nsg.legacySound');
-        } catch (e) { }
-        state.dirty = true;
-        state.voxKey = null;
-        state.accKey = null;
-        renderAndAnalyze(20);
-        setStatus(on
-          ? t('ui.legacySoundOn', null, '已切换为旧版音色兼容模式，正在重新渲染…')
-          : t('ui.legacySoundOff', null, '已恢复优化音色模式，正在重新渲染…'));
-      };
-    }
   }
 
   /* ---------------- 背景 ---------------- */
@@ -8603,7 +8604,6 @@
       state.forceSnap = localStorage.getItem('nsg.forceSnap') === '1';
       state.relativeMotion = false;
       localStorage.removeItem('nsg.relativeMotion');
-      if (localStorage.getItem('nsg.legacySound') === '1' && NSG.setLegacySound) NSG.setLegacySound(true);
       var savedSchemesRaw = localStorage.getItem('nsg.themeSchemes');
       if (savedSchemesRaw) {
         var parsedSchemes = JSON.parse(savedSchemesRaw);

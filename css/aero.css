@@ -834,6 +834,11 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.06); }
 .tl { color: var(--ink-soft); font-size: 11px; text-shadow: 0 1px 0 rgba(255,255,255,.92), 0 0 6px rgba(255,255,255,.72); }
 .numin { width: 54px; }
 .selin { width: auto; }
+.transport-check, .transport-voice {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.transport-check { cursor: pointer; }
+.transport-check input[type="checkbox"] { flex: none; margin: 0; }
 .toolgroup {
   display: flex; border-radius: 12px;
   box-shadow: 0 1px 3px rgba(0, 56, 94, .14), 0 0 0 1px rgba(255,255,255,.78);

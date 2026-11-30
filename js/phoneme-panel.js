@@ -112,11 +112,12 @@
   P._phoneTimeline = function () {
     var cacheKey = this._notesPhoneSig ? ((this._frameNotes ? this._cachedPhoneSig : this._notesPhoneSig()) + '|' + this._temposSig())
       : JSON.stringify([this.notes, this.lang, this.phonemizer, this.tempo, this.tempos]);
+    cacheKey += '|' + this.vocalEngine + '|' + !!this.hd;
     if (cacheKey !== this._phoneTimelineKey) {
       this._phoneTimelineKey = cacheKey;
       var tl = NSG.DSP.phonemeTimeline({ lang: this.lang || 'zh', phonemizer: this.phonemizer,
         tempo: this.tempo || 120, tempos: this.tempos, tracks: [{ type: 'vocal', notes: this.notes }] },
-        this.timbre || NSG.defaultTimbre());
+        this.timbre || NSG.defaultTimbre(), { hd: !!this.hd, vocalEngine: this.vocalEngine });
       var groups = NSG.pronunciationGroups(this.notes, tl.notes);
       var wordEnds = {}, byKey = Object.create(null), byNote = Object.create(null);
       for (var i = 0; i < tl.phones.length; i++) {

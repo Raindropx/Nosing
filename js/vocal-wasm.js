@@ -125,7 +125,7 @@
     return true;
   };
 
-  V.finalizeAccomp = function (left, right, sr, profile, legacySound) {
+  V.finalizeAccomp = function (left, right, sr, profile) {
     if (!V.enabled || !V.ready || !instance || !instance.accomp_fx_finalize_run) return null;
     if (!left || !right) return null;
     var ex = instance, total = left.length;
@@ -133,7 +133,7 @@
     new Float32Array(ex.memory.buffer, ex.accomp_fx_left_ptr(), total).set(left);
     new Float32Array(ex.memory.buffer, ex.accomp_fx_right_ptr(), total).set(right);
     writeSpaceParams(ex, profile);
-    ex.accomp_fx_finalize_run(total, sr, profile ? 1 : 0, legacySound ? 1 : 0);
+    ex.accomp_fx_finalize_run(total, sr, profile ? 1 : 0, 0);
     left.set(new Float32Array(ex.memory.buffer, ex.accomp_fx_left_ptr(), total));
     right.set(new Float32Array(ex.memory.buffer, ex.accomp_fx_right_ptr(), total));
     var mono = new Float32Array(new Float32Array(ex.memory.buffer, ex.accomp_fx_mono_ptr(), total));
@@ -174,9 +174,9 @@
         if (!n) return null;
         return new Float32Array(new Float32Array(ex.memory.buffer, ex.accomp_bus_ptr(busId), n));
       },
-      finishFull: function (sr, spb0, profile, legacySound) {
+      finishFull: function (sr, spb0, profile) {
         writeSpaceParams(ex, profile);
-        ex.accomp_run_all_space_and_finalize(sr, spb0, profile ? 1 : 0, legacySound ? 1 : 0);
+        ex.accomp_run_all_space_and_finalize(sr, spb0, profile ? 1 : 0, 0);
         var n = bufLen;
         var left = new Float32Array(new Float32Array(ex.memory.buffer, ex.accomp_bus_ptr(0), n));
         var right = new Float32Array(new Float32Array(ex.memory.buffer, ex.accomp_bus_ptr(1), n));

@@ -1444,7 +1444,7 @@
     return !!(phones && phones.length && NSG.phoneOf(phones[0]).t !== 'V');
   }
 
-  function prepareBalanceState(notes, score, style, targets, hd) {
+  function prepareBalanceState(notes, score, style, targets, hd, vocalEngine) {
     var allVoiced = notes.filter(hasPitch);
     if (!allVoiced.length) return null;
     var workNotes = notes, workScore = score, workTargets = targets, origMap = null, forceWholeTrack;
@@ -1507,7 +1507,7 @@
     return {
       workNotes: workNotes, workScore: workScore, workTargets: workTargets, origMap: origMap,
       targets: targets, tm: NSG.TEMPO.map(workScore), voiced: voiced, contour: contour,
-      forceWholeTrack: forceWholeTrack, passes: passes
+      forceWholeTrack: forceWholeTrack, passes: passes, vocalEngine: vocalEngine
     };
   }
 
@@ -1515,7 +1515,7 @@
     var notes = passIndex === 0
       ? state.workNotes.map(function (n) { return Object.assign({}, n, { vel: 96 }); })
       : state.workNotes.map(function (n) { return Object.assign({}, n); });
-    return Object.assign({}, state.workScore, { tracks: [{ type: 'vocal', notes: notes }] });
+    return Object.assign({}, state.workScore, { tracks: [{ type: 'vocal', notes: notes, vocalEngine: state.vocalEngine }] });
   }
 
   function applyBalancePass(state, passIndex, audio) {
@@ -1586,20 +1586,20 @@
     });
   }
 
-  function balanceVelocity(notes, score, timbre, style, targets, rawSource, hd, waveguide, highPolish) {
-    var state = prepareBalanceState(notes, score, style, targets, hd);
+  function balanceVelocity(notes, score, timbre, style, targets, options, track) {
+    var state = prepareBalanceState(notes, score, style, targets, options.hd, track && track.vocalEngine);
     if (!state) return;
     for (var pass = 0; pass < state.passes.length; pass++) {
       var probe = buildBalanceProbe(state, pass);
-      var audio = NSG.DSP.render(probe, timbre, { rawSource: !!rawSource, hd: state.passes[pass].hd === true,
-        modeBFricWaveguide: waveguide, modeBHighPolish: highPolish });
+      var audio = NSG.DSP.render(probe, timbre, { rawSource: !!options.rawSource, hd: state.passes[pass].hd === true,
+        modeBFricWaveguide: options.modeBFricWaveguide, modeBHighPolish: options.modeBHighPolish });
       if (!applyBalancePass(state, pass, audio)) break;
     }
     commitBalanceState(state);
   }
   // Probe the current singer once per occupied register. Measure upper/body
   // energy on a sustained vowel; relative dB cancels playback gain and VEL.
-  function effortCalibration(notes, targets, options) {
+  function effortCalibration(notes, targets, options, track) {
     var registers = new Map();
     if (!NSG.DSP || !NSG.DSP.render) return registers;
     function register(pitch) { return clamp(Math.round(pitch / 12), 3, 7); }
@@ -1614,7 +1614,7 @@
       });
     });
     if (!probes.length) return registers;
-    var audio = NSG.DSP.render({ lang: 'zh', tempo: 60, tracks: [{ type: 'vocal', notes: probes }] },
+    var audio = NSG.DSP.render({ lang: 'zh', tempo: 60, tracks: [{ type: 'vocal', notes: probes, vocalEngine: track && track.vocalEngine }] },
       options.timbre || NSG.defaultTimbre(), { hd: !!options.hd, rawSource: !!options.rawSource,
         modeBFricWaveguide: options.modeBFricWaveguide, modeBHighPolish: options.modeBHighPolish });
     var size = audio.sr > 16000 ? 2048 : 1024;
@@ -1911,7 +1911,7 @@
       pf = pe + 1;
     }
 
-    var effortLevels = effort && expression ? effortCalibration(sorted, targets, options) : null;
+    var effortLevels = effort && expression ? effortCalibration(sorted, targets, options, track) : null;
     var trackPit = pit && track ? pitPoints(track.pit) : [];
     sorted.forEach(function (n, i) {
       if ((targets && !targets.has(n)) || !hasPitch(n)) return;
@@ -2160,7 +2160,7 @@
             phonemizer: options.phonemizer !== undefined ? options.phonemizer : score.phonemizer })
         : score;
       balanceVelocity(sorted, tuneScore, options.timbre || NSG.defaultTimbre(), style, targets,
-        options.rawSource, options.hd, options.modeBFricWaveguide, options.modeBHighPolish);
+        options, track);
     }
     return count;
   }
