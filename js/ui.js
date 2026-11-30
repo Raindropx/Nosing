@@ -1983,10 +1983,12 @@
       var option = document.createElement('option'); option.value = id; options.appendChild(option);
     });
     $('#phoneSymbols').appendChild(options);
-    roll.onPhoneSelectionChange = function (phone, group) {
+    roll.onPhoneSelectionChange = function (phone, group, count, canReset) {
       $('#phoneInspector').disabled = !phone || phone.readOnly;
-      var owner = phone && NSG.pronunciationGroups(roll.notes, roll._phoneTimeline().notes)[phone.noteId];
-      var caption = phone ? (owner && owner.word ? owner.word + ' / ' : '') + phone.phone : t('phone.selectHint', null, '请选择音素');
+      $('#phoneTimingReset').disabled = !canReset;
+      var owner = phone && roll._phoneTimeline()._groups[phone.noteId];
+      var caption = phone ? (owner && owner.word ? owner.word + ' / ' : '') + phone.phone
+        : count ? t('phone.selectedCount', { n: count }, '已选 {n} 个音素') : t('phone.selectHint', null, '请选择音素');
       $('#phoneSelected').textContent = caption; $('#phoneSelected').title = caption;
       var values = phone ? { symbol: phone.phone, start: Math.round((phone.t0 - group.tm.secOf(group.note.start)) * 1000),
         duration: Math.round((phone.t1 - phone.t0) * 10000) / 10, anticipation: Math.round((phone.anticipation || 0) * 10) / 10, crossfade: Math.round(phone.crossfade * 10) / 10,
@@ -2157,9 +2159,8 @@
     var curveVowel = $('#curveVowel');
     if (curveVowel) curveVowel.title = t('an.curveVowelTitle', null, '点击切换元音');
     var phoneSelEl = $('#phoneSelected');
-    if (phoneSelEl && (!roll || !roll.selectedPhone || !roll.selectedPhone())) {
-      phoneSelEl.textContent = t('phone.selectHint', null, '请选择音素');
-    }
+    if (roll) roll._syncPhoneSelection(true);
+    else if (phoneSelEl) phoneSelEl.textContent = t('phone.selectHint', null, '请选择音素');
     renderUiLangMenu();
     if (typeof buildSingerGrid === 'function') buildSingerGrid();
     if (typeof refreshBlockList === 'function') refreshBlockList();
@@ -6195,7 +6196,7 @@
           { label: t('ctx.phoneRename', null, '更换当前音素名称'), disabled: !sp || sp.readOnly || !roll.onEditPhone, onClick: function () { roll.onEditPhone(sp); } },
           { label: t('ctx.phoneEditNote', null, '编辑所属音符整组音素…'), disabled: !spNote, onClick: function () { roll.editPhones({ note: spNote, info: notePhoneInfo(spNote) }); } },
           buildNoteLanguageMenuItem(phoneLangTargets),
-          { label: t('ctx.phoneResetTiming', null, '恢复自动音素时序'), disabled: !sp || !roll.updatePhone, onClick: function () { roll.updatePhone('reset'); } },
+          { label: t('ctx.phoneResetTiming', null, '恢复自动音素时序'), disabled: $('#phoneTimingReset').disabled, onClick: function () { roll.updatePhone('reset'); } },
           '-',
           { label: t('ctx.batchLyrics', null, '批量填词 / 修改歌词…'), disabled: !hasNotes, onClick: function () { openBatchLyric(); } }
         ]

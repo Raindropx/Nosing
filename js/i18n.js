@@ -636,6 +636,7 @@
     'phonePanel.invalidSymbol': '请输入一个有效的发声音素名称。休止和换气请通过歌词设置。',
 
     'phone.selectHint': '请选择音素',
+    'phone.selectedCount': '已选 {n} 个音素',
     'phone.selectTitle': '蓝色、紫色按词组交替；同词的跨音符音节与延音保持同色',
     'phone.symbol': '音素',
     'phone.symbolAria': '更换选中的音素',
@@ -654,7 +655,7 @@
     'phone.seqBtn': '整组音素…',
     'phone.seqTitle': '编辑所属音符的完整音素序列，也可增删音素',
     'phone.resetBtn': '自动时序',
-    'phone.resetTitle': '恢复所属音符的自动时序与交叉，保留自定义发音；手动时序优先于辅音速度',
+    'phone.resetTitle': '将所选音符的音素时序、音头提前和交叉恢复为自动值，保留自定义发音',
     'phone.hint': '方柄向左拉音头 · 菱形调交叉 · 下方竖线调时长',
 
     'under.hint': '标尺定位 · 空格续播 · 双击歌词 · 1–5 切换工具 · F1 查看全部快捷键',
@@ -1118,6 +1119,7 @@
     'phonePanel.invalidSymbol': 'Please enter a valid phoneme symbol. Set rests and breaths via lyrics.',
 
     'phone.selectHint': 'Select a phoneme',
+    'phone.selectedCount': 'Selected phonemes: {n}',
     'phone.selectTitle': 'Alternating blue/purple colors distinguish word groups; tied syllables stay the same color',
     'phone.symbol': 'Phone',
     'phone.symbolAria': 'Change selected phoneme',
@@ -1136,7 +1138,7 @@
     'phone.seqBtn': 'Note Phonemes…',
     'phone.seqTitle': 'Edit the full phoneme sequence of the parent note',
     'phone.resetBtn': 'Auto Timing',
-    'phone.resetTitle': 'Restore automatic phoneme timing and crossfade while keeping custom pronunciation',
+    'phone.resetTitle': 'Restore automatic timing, pre-utterance and crossfade for selected notes while keeping custom pronunciation',
     'phone.hint': 'Square: pre-utterance · Diamond: crossfade · Bottom lines: duration',
 
     'under.hint': 'Ruler seeks · Space resumes · Double-click lyric · 1–5 tools · F1 all shortcuts',
@@ -2718,6 +2720,7 @@
     'phonePanel.canvas.hover': '{phone} · {dur}ms · 先行発声 {ant}ms · 交差 {xf}ms · 二連打で音素変更',
     'phonePanel.invalidSymbol': '有効な発声音素名を入力。休止・息継は歌詞で設定。',
     'phone.selectHint': '音素未選択',
+    'phone.selectedCount': '選択音素 {n} 個',
     'phone.selectTitle': '青・紫交互で語群区別；同一語の跨音符音節・延音は同色維持',
     'phone.symbol': '音素',
     'phone.symbolAria': '選択音素変更',
@@ -2736,7 +2739,7 @@
     'phone.seqBtn': '音素列…',
     'phone.seqTitle': '所属音符の全音素列を編集・増減',
     'phone.resetBtn': '自動時序',
-    'phone.resetTitle': '自定発音を保持し自動時序・交差へ復元；手動時序は子音速度より優先',
+    'phone.resetTitle': '選択音符の音素タイミング・先行発声・交差を自動値に戻し、手動指定の発音を保持',
     'phone.hint': '四角柄左牽引：先行発声 · 菱形：交差 · 下部縦線：持続',
     'under.hint': '標尺位置指定 · 空白鍵継続再生 · 歌詞二連打 · 1–5 工具切替 · F1 全鍵一覧',
     'under.hintTitle': '標尺押下・再生頭牽引で位置移動；停止で遊標保持、空白鍵で継続再生。転輪で上下、Shift+転輪で横移動、Ctrl+転輪で伸縮。',
@@ -4265,6 +4268,7 @@
     'phonePanel.invalidSymbol': '올바른 발성 음소이름을 입력하십시오. 쉼표와 숨쉬기는 가사로 설정합니다.',
 
     'phone.selectHint': '음소를 선택하십시오',
+    'phone.selectedCount': '선택한 음소 {n}개',
     'phone.selectTitle': '푸른색과 보라색이 낱말무리마다 번갈아 표시됩니다. 같은 낱말의 걸침음절과 이음음표는 같은 색갈을 유지합니다',
     'phone.symbol': '음소',
     'phone.symbolAria': '선택한 음소 바꾸기',
@@ -4283,7 +4287,7 @@
     'phone.seqBtn': '전체 음소렬…',
     'phone.seqTitle': '소속 음표의 전체 음소렬을 편집·추가·삭제합니다',
     'phone.resetBtn': '자동시차',
-    'phone.resetTitle': '직접지정 발음은 유지하고 자동시차와 교차로 되돌립니다. 수동시차는 자음속도보다 우선합니다',
+    'phone.resetTitle': '선택한 음표의 음소 시차, 선행발성 및 교차를 자동값으로 되돌리고 직접 지정한 발음을 유지합니다',
     'phone.hint': '네모손잡이: 선행발성 · 마름모: 교차 · 아래 세로선: 길이',
 
     'under.hint': '눈금자 위치이동 · 공백건 이어재생 · 가사 두번누르기 · 1–5 도구전환 · F1 전체 지름건',

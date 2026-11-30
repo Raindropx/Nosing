@@ -1221,6 +1221,7 @@
     return this.notes.filter(function (n) { return self.sel[n.id]; });
   };
   PianoRoll.prototype._selectNote = function (note, additive, range) {
+    this.phoneSelection = null;
     var self = this;
     if (range) {
       // Work on a copy: imported notes need not be stored in timeline order.
@@ -2101,8 +2102,8 @@
       }
       if (e.button === 2) {
         if (self.tool === 'select') {
-          if (hit && !self.sel[hit.note.id]) {
-            self.sel = {}; self.sel[hit.note.id] = 1;
+          if (hit && (!self.sel[hit.note.id] || self.phoneSelection)) {
+            self._selectNote(hit.note, false, false);
             self.draw();
             if (self.onSelectionChange) self.onSelectionChange();
           }
@@ -2736,6 +2737,7 @@
 
   PianoRoll.prototype.selectAll = function () {
     var self = this;
+    this.phoneSelection = null;
     this.sel = {};
     this.notes.forEach(function (n) { self.sel[n.id] = 1; });
     this.draw();

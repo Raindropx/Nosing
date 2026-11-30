@@ -413,6 +413,7 @@
         <div class="roll-scrollbar" id="rollScroll" tabindex="0" role="region" aria-label="钢琴卷帘横向滚动" title="拖动滚动条浏览曲谱，也可用方向键横向滚动" data-i18n-aria-label="roll.scrollAria" data-i18n-title="roll.scrollTitle"><div></div></div>
         <div class="phone-inspector" id="phoneInspectorRow">
           <span class="phone-caption" id="phoneSelected" title="蓝色、紫色按词组交替；同词的跨音符音节与延音保持同色" data-i18n-title="phone.selectTitle">请选择音素</span>
+          <button type="button" class="abtn tiny" id="phoneTimingReset" disabled title="将所选音符的音素时序、音头提前和交叉恢复为自动值，保留自定义发音" data-i18n="phone.resetBtn" data-i18n-title="phone.resetTitle">自动时序</button>
           <fieldset id="phoneInspector" disabled>
             <label><span data-i18n="phone.symbol">音素</span><input id="phoneSymbol" type="text" list="phoneSymbols" autocomplete="off" aria-label="更换选中的音素" data-i18n-aria-label="phone.symbolAria"></label>
             <label title="相对所属音符起点的毫秒数；负数表示辅音前置" data-i18n-title="phone.startTitle"><span data-i18n="phone.start">起点 ms</span><input id="phoneStart" type="number" step="1"></label>
@@ -421,7 +422,6 @@
             <label title="原边界之后继续过渡的时长；与音头提前共同决定完整交叉区，菱形调整过渡结束位置" data-i18n-title="phone.xfadeTitle"><span data-i18n="phone.xfade">交叉 ms</span><input id="phoneCrossfade" type="number" min="0" max="200" step="1"></label>
             <label><span data-i18n="phone.word">词组</span><select id="phoneWordGroup"><option value="auto">自动区分</option><option value="join">接前词</option><option value="new">新词</option></select></label>
             <button type="button" class="abtn tiny" id="phoneSequence" title="编辑所属音符的完整音素序列，也可增删音素" data-i18n="phone.seqBtn" data-i18n-title="phone.seqTitle">整组音素…</button>
-            <button type="button" class="abtn tiny" id="phoneTimingReset" title="恢复所属音符的自动时序与交叉，保留自定义发音；手动时序优先于辅音速度" data-i18n="phone.resetBtn" data-i18n-title="phone.resetTitle">自动时序</button>
           </fieldset>
           <span class="phone-hint" data-i18n="phone.hint">方柄向左拉音头 · 菱形调交叉 · 下方竖线调时长</span>
           <datalist id="phoneSymbols"></datalist>

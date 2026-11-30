@@ -118,16 +118,18 @@
         tempo: this.tempo || 120, tempos: this.tempos, tracks: [{ type: 'vocal', notes: this.notes }] },
         this.timbre || NSG.defaultTimbre());
       var groups = NSG.pronunciationGroups(this.notes, tl.notes);
-      var wordEnds = {}, byKey = Object.create(null);
+      var wordEnds = {}, byKey = Object.create(null), byNote = Object.create(null);
       for (var i = 0; i < tl.phones.length; i++) {
         var ph = tl.phones[i];
         byKey[key(ph)] = ph;
+        (byNote[ph.noteId] || (byNote[ph.noteId] = [])).push(ph);
         var grp = groups[ph.noteId];
         if (grp && ph.t1 > (wordEnds[grp.headId] || 0)) wordEnds[grp.headId] = ph.t1;
       }
       tl._groups = groups;
       tl._wordEnds = wordEnds;
       tl._byKey = byKey;
+      tl._byNote = byNote;
       this._phoneTimelineValue = tl;
     }
     return this._phoneTimelineValue;
@@ -135,17 +137,16 @@
   P._phoneGroup = function (phone) {
     var timeline = this._phoneTimeline(), original = this.notes.find(function (n) { return n.id === phone.noteId; });
     if (!original) return null;
-    var list = timeline.phones.filter(function (p) { return p.noteId === phone.noteId; }).sort(function (a, b) { return a.index - b.index; });
+    var list = timeline._byNote[phone.noteId].slice().sort(function (a, b) { return a.index - b.index; });
     var runtime = timeline.notes.find(function (n) { return n.id === phone.noteId; });
     var chain = timeline.notes.filter(function (n) { return n.id === phone.noteId || (n._slur && n._legato === runtime._start); });
     var span = Math.max.apply(null, chain.map(function (n) { return n.start + n.dur; })) - original.start;
     return { note: original, runtime: runtime, list: list, span: span, tm: timeline.tm };
   };
   P.selectedPhone = function () {
-    var selected = this.phoneSelection;
-    if (!selected) return null;
-    var tl = this._phoneTimeline();
-    return (tl._byKey && tl._byKey[selected]) || tl.phones.find(function (p) { return key(p) === selected; }) || null;
+    if (!this.phoneSelection || Object.keys(this.sel).length !== 1) return null;
+    var phone = this._phoneTimeline()._byKey[this.phoneSelection];
+    return phone && this.sel[phone.noteId] ? phone : null;
   };
   P.selectPhone = function (phone) {
     this.phoneSelection = phone ? key(phone) : null;
@@ -153,25 +154,36 @@
     if (phone) this.sel[phone.noteId] = 1;
     this.draw();
   };
-  P._syncPhoneSelection = function () {
+  P._syncPhoneSelection = function (force) {
     var phone = this.selectedPhone();
-    if (phone && !this.sel[phone.noteId]) phone = null;
     if (!phone) this.phoneSelection = null;
     if (this.onPhoneSelectionChange) {
       var group = phone ? this._phoneGroup(phone) : null;
+      var count = phone ? 1 : 0, canReset = !!phone && !phone.readOnly;
+      if (!phone) {
+        var byNote = this._phoneTimeline()._byNote;
+        Object.keys(this.sel).forEach(function (id) {
+          var phones = byNote[id];
+          if (!phones) return;
+          count += phones.length;
+          if (!phones[0].readOnly) canReset = true;
+        });
+      }
       var sig = phone ? (key(phone) + '|' + phone.phone + '|' + phone.t0 + '|' + phone.t1 + '|' +
-        phone.crossfade + '|' + (phone.anticipation || 0) + '|' + (group && group.note ? group.note.phonemeWordJoin : '')) : '';
-      if (sig !== this._lastPhoneSelSig) {
+        phone.crossfade + '|' + (phone.anticipation || 0) + '|' + group.note.phonemeWordJoin) : count + '|' + canReset;
+      if (force || sig !== this._lastPhoneSelSig) {
         this._lastPhoneSelSig = sig;
-        this.onPhoneSelectionChange(phone, group);
+        this.onPhoneSelectionChange(phone, group, count, canReset);
       }
     }
+    return phone;
   };
   P._drawPhoneLane = function () {
     this._phoneBlocks = [];
     this._phoneLabelBoxes = [];
     if (!this.showPhonePanel) return;
     var self = this, c = this.ctx, y = this.gridBottom(), timeline = this._phoneTimeline();
+    var focused = this._syncPhoneSelection();
     var groups = timeline._groups || NSG.pronunciationGroups(this.notes, timeline.notes);
     var pt = NSG.phoneThemeColors(this.theme || NSG.theme || 'aero');
     var themeId = this.theme || NSG.theme;
@@ -209,7 +221,7 @@
       if (endX < self.kbW || onsetX > self.w) continue;
       var group = groups[phone.noteId] || { index: -1, word: '', headId: phone.noteId };
       var color = group.index < 0 ? pt.silence : pt.pairs[group.index % 2];
-      var selected = key(phone) === self.phoneSelection;
+      var selected = focused ? focused === phone : !!self.sel[phone.noteId];
       var xfX = self.beatX(timeline.tm.beatOf(phone.t0 + phone.crossfade / 1000));
       var next = phList[phoneIndex + 1];
       var joined = next && !next.readOnly && Math.abs(next.t0 - phone.t1) < 1e-6;
@@ -262,12 +274,12 @@
         c.fillStyle = color.ink;
         c.beginPath(); c.moveTo(x - 3, y + 90); c.lineTo(x + 3, y + 90); c.lineTo(x, y + 84); c.closePath(); c.fill();
         // Separate attack grip from the nominal timing boundary and ramp end.
-        if (selected && phone.maxAnticipation > 0) {
+        if (focused === phone && phone.maxAnticipation > 0) {
           c.strokeStyle = color.ink; c.lineWidth = 1;
           c.beginPath(); c.moveTo(onsetX, y + 66); c.lineTo(onsetX, y + 86); c.stroke();
           c.fillStyle = pt.gripFill; c.fillRect(onsetX - 3, y + 62, 6, 6); c.strokeRect(onsetX - 3, y + 62, 6, 6);
         }
-        if (selected && phone.maxCrossfade > 0) {
+        if (focused === phone && phone.maxCrossfade > 0) {
           c.fillStyle = pt.gripFill; c.beginPath(); c.moveTo(xfX, y + 46); c.lineTo(xfX + 4, y + 51);
           c.lineTo(xfX, y + 56); c.lineTo(xfX - 4, y + 51); c.closePath(); c.fill(); c.stroke();
         }
@@ -287,7 +299,7 @@
       c.fillStyle = pt.emptyText; c.font = '11px "Microsoft YaHei", sans-serif';
       c.fillText(tr('phonePanel.canvas.empty', null, '添加音符后显示音素 · 下方竖线调边界 · 菱形调交叉 · 双击更换音素'), this.kbW + 12, y + 53);
     }
-    c.restore(); this._syncPhoneSelection();
+    c.restore();
   };
   P.hitPhoneBlock = function (x, y) {
     if (!this.showPhonePanel || x < this.kbW || y < this.gridBottom() || y >= this.h - this.velLane) return null;
@@ -372,6 +384,18 @@
     if (!hit.block.phone.readOnly && this.onEditPhone) this.onEditPhone(hit.block.phone);
   };
   P.updatePhone = function (field, value) {
+    if (field === 'reset') {
+      var byNote = this._phoneTimeline()._byNote, changed = false;
+      this.selected().forEach(function (note) {
+        var phones = byNote[note.id];
+        if (phones && !phones[0].readOnly && note.phonemeTiming) {
+          delete note.phonemeTiming;
+          changed = true;
+        }
+      });
+      if (changed && this._emit() && this.onPhoneCommit) this.onPhoneCommit();
+      return changed;
+    }
     var phone = this.selectedPhone();
     if (!phone || phone.readOnly) return false;
     var group = this._phoneGroup(phone), note = group.note, timing = this._timingFromGroup(group);
@@ -397,8 +421,7 @@
     } else if (field === 'word') {
       if (value === 'auto') delete note.phonemeWordJoin;
       else note.phonemeWordJoin = value === 'join';
-    } else if (field === 'reset') delete note.phonemeTiming;
-    else return false;
+    } else return false;
     if (this._emit() && this.onPhoneCommit) this.onPhoneCommit();
     return true;
   };
