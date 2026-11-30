@@ -3338,6 +3338,7 @@
       }
     }
     var curFric = 0, curTn = 0, curTnLpHz = 0, curFricF = 5000, curFricB = 1200, curNasal = 0, curAv = 0, curMidi = notes.length ? notes[0].pitch : 60;
+    var stopNoise = false;
     var curJaFricF = curFricF, curJaFricB = curFricB, curFrontCavity = 0, curLip = baseLip;
 
     var aForm = 1 - Math.exp(-dt / 0.012);     // 共振峰时间常数 12ms，约 36ms 到 95%
@@ -4349,7 +4350,10 @@
         ctrl[ctrlIdx].burstImpulse = burstImp;
         ctrl[ctrlIdx].burstAmp = burstAmp;
         ctrl[ctrlIdx].isAffricateBurst = isAffrBurst;
-        ctrl[ctrlIdx].isStopRelease = !!(e && e.release);
+        // Keep the release spectrum while its noise envelope decays into the vowel.
+        // Switching to broad frication at that boundary adds a second, high-frequency attack.
+        if (e && (e.release || e.fric > 0 || e.tn > 0)) stopNoise = !!e.release;
+        ctrl[ctrlIdx].isStopRelease = stopNoise && (!!(e && e.release) || curFric > 1e-5 || curTn > 1e-5);
         ctrl[ctrlIdx].isVelarBurst = !!(e && e.release && e.pl === 'vel');
         ctrl[ctrlIdx].isBreath = !!(e && e.kind === 'B');
         if (e && e.kind === 'B' && e.brProfile) {
