@@ -246,7 +246,7 @@
               <span class="val" id="vVowelOpening">0%</span>
             </div>
           </details>
-          <div id="hifiControls" class="hifi-left" hidden>
+          <div id="hifiControls" class="hifi-left">
             <div class="cap2"><span data-i18n="left.hifiParams">HiFi 参数</span><span class="mini" data-i18n="left.hifiParamsNote">仅 48kHz</span></div>
             <div class="row">
               <label for="sWaveguide" title="HiFi 擦音前腔波导耦合程度（仅 48kHz HiFi 模式生效）：0% 关闭，50% 轻耦合，100% 强耦合（默认）。" data-i18n="left.waveguide" data-i18n-title="left.waveguideTitle">波导系数</label>
@@ -398,7 +398,7 @@
           </button>
         </div>
         <div class="rolltools">
-          <button class="abtn tiny" id="hdVoice" aria-pressed="false" title="开启原生 48kHz 模式B合成；关闭使用既有 16kHz 合成。切换会停止播放并重新渲染。" data-i18n="rolltools.hd" data-i18n-title="rolltools.hdTitle">HiFi</button>
+          <button class="abtn tiny active" id="hdVoice" aria-pressed="true" title="开启原生 48kHz 模式B合成；关闭使用既有 16kHz 合成。切换会停止播放并重新渲染。" data-i18n="rolltools.hd" data-i18n-title="rolltools.hdTitle">HiFi</button>
           <button class="abtn tiny" id="octaveUp" title="升高八度：有选中音符时只调整选中部分，否则调整当前轨道全部音符" data-i18n="rolltools.octUp" data-i18n-title="rolltools.octUpTitle">↑ 升八度</button>
           <button class="abtn tiny" id="octaveDown" title="降低八度：有选中音符时只调整选中部分，否则调整当前轨道全部音符" data-i18n="rolltools.octDown" data-i18n-title="rolltools.octDownTitle">↓ 降八度</button>
           <button class="abtn tiny" data-act="batchLyric" title="批量输入/修改选中音符或全曲歌词" data-i18n="rolltools.batchLyric" data-i18n-title="rolltools.batchLyricTitle">批量填词…</button>
@@ -529,7 +529,7 @@
 
     <div class="statusbar">
       <span id="status">就绪</span>
-      <span class="sb-right" id="audioQuality">人声 16kHz 单声道 · 伴奏 48kHz 立体声</span>
+      <span class="sb-right" id="audioQuality">人声 48kHz 模式B 单声道 · 伴奏 48kHz 立体声</span>
     </div>
   </div>
 </div>

@@ -966,12 +966,13 @@
     };
   }
 
+  var DEFAULT_HIFI = true;
   var state = {
     score: blankScore(),
     activeTrackIndex: 0,
     timbre: NSG.presetTimbre('m1'),
     presetDirty: false,
-    pcm: null, vox: null, voxAudio: null, acc: null, voxSr: 16000, hd: false,
+    pcm: null, vox: null, voxAudio: null, acc: null, voxSr: 16000, hd: DEFAULT_HIFI,
     hifiWaveguide: 1, hifiHighPolish: 1,
     dirty: true, playing: false, ctx: null, src: null,
     playStart: 0, playFromBeat: 0,
@@ -3558,7 +3559,7 @@
     state.score.tracks[0].timbre = state.timbre;
     state.score.tracks[0].presetDirty = state.presetDirty;
     state.title = '';
-    state.hd = false;
+    state.hd = DEFAULT_HIFI;
     state.hifiWaveguide = 1;
     state.hifiHighPolish = 1;
     syncQuality();
@@ -5130,7 +5131,7 @@
     if (!notes.length) throw new Error(t('imp.noNotes', null, '这个文件里没有音符'));
     var unmuteVpr = unmuteVprSelection(res, rawTracks);
     // 外部工程不继承上一工程的人声效果和音量。
-    state.hd = false;
+    state.hd = DEFAULT_HIFI;
     state.hifiWaveguide = 1;
     state.hifiHighPolish = 1;
     state.loveReverb = false;
@@ -5406,7 +5407,7 @@
       state.presetDirty = !!(activeVocalTrack() && activeVocalTrack().presetDirty);
       state.harmHi = null;
       state.loveReverb = !!(p.mix && p.mix.loveReverb === true);
-      state.hd = !!(p.mix && p.mix.hd === true);
+      state.hd = p.mix && typeof p.mix.hd === 'boolean' ? p.mix.hd : DEFAULT_HIFI;
       state.hifiWaveguide = normHifiAmount(p.mix && p.mix.hifiWaveguide, 1);
       state.hifiHighPolish = normHifiAmount(p.mix && p.mix.hifiHighPolish, 1);
       state.muteVox = !!(p.mix && p.mix.muteVox === true);
@@ -6496,7 +6497,7 @@
     modal(t('about.title', null, '关于 NSG 歌声合成器'),
       '<h3>' + t('about.heading', null, 'NSG 歌声合成器 V10') + '</h3>' +
       '<p>' + t('about.p1', null, '发声方法：先算出没有滤波的声带音——最多 64 阶倍频振幅叠加（表内 16 阶给定，表外按 −12dB/oct 续接），各阶固定随机相位；再让它穿过口腔与鼻腔的共振腔。口腔用六级共振峰级联（F1–F6，各自带中心频率与带宽，F4/F5/F6 位置由参数块单独给出），鼻腔以极点＋零点支路并联耦合；清擦音单独走并行噪声通道，最后叠加回主干，出口再过一级唇端辐射（+6dB/oct）。') + '</p>' +
-      '<p>' + t('about.p2', null, '人声默认为 16kHz 单声道；工具栏“模式B”可切换至原生 48kHz 合成。') + '</p>',
+      '<p>' + t('about.p2', null, '人声默认使用 HiFi 模式，以原生 48kHz 单声道合成。关闭工具栏的“HiFi”可切换到 16kHz。') + '</p>',
       '<button class="abtn" data-close>' + t('common.gotIt', null, '知道了') + '</button>');
   }
 

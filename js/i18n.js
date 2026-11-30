@@ -1960,7 +1960,7 @@
     'about.title': 'About NSG Singing Synthesizer',
     'about.heading': 'NSG Singing Synthesizer V10',
     'about.p1': 'Synthesis Engine: Generates an unfiltered glottal excitation from up to 64 harmonic partials (16 explicit + −12 dB/oct roll-off with fixed random phases), routed through a 6-stage cascaded oral formant filter (F1–F6 with F4/F5/F6 from timbre blocks) in parallel with a pole-zero nasal branch. Voiceless fricatives run on a parallel noise branch before lip radiation (+6 dB/oct).',
-    'about.p2': 'Default vocal output is 16kHz mono; toggle "HiFi" in the toolbar for native 48kHz Mode B synthesis.',
+    'about.p2': 'Vocals default to native 48 kHz mono synthesis in HiFi Mode B. Turn off HiFi in the toolbar to switch to 16 kHz.',
     'ctx.aria': 'Context Menu',
 
     /* ---- Batch Lyrics ---- */
@@ -3517,7 +3517,7 @@
     'about.title': 'NSG 歌声合成器 概要',
     'about.heading': 'NSG 歌声合成器 V10',
     'about.p1': '発声原理：最大 64 次倍音振幅重畳（表内 16 次指定、表外 −12 dB/oct 減衰、各次固定無作為位相）により無濾波声帯原音を生成し、口腔六段直列共振峰濾波器（F1–F6、F4/F5/F6 は音色塊指定）及び並列極零鼻腔分岐へ通す。無声摩擦音は並列雑音分岐を通過後、唇放射微分（+6 dB/oct）を経て出力。',
-    'about.p2': '歌声既定出力は 16kHz 単声道；上部「HiFi」切替で原生 48kHz 模式B合成。',
+    'about.p2': '歌声は既定で HiFi モードBのネイティブ 48 kHz モノラルで合成されます。ツールバーの「HiFi」をオフにすると 16 kHz に切り替わります。',
     'ctx.aria': '右押下一覧',
     'batch.emptyTrackAlert': '現音軌に音符無。先に「歌詞配置」又は画筆で音符を作成。',
     'batch.title': '歌詞一括入力 / 編集',
@@ -5108,7 +5108,7 @@
     'about.title': 'NSG 노래소리 합성기 소개',
     'about.heading': 'NSG 노래소리 합성기 V10',
     'about.p1': '합성기관: 최대 64차 배음(명시 16차 + −12 dB/oct 감쇠, 고정 무작위 위상)으로 려파 전 성대원음을 생성하고, 6단 직렬 구강 공진봉 려파기(F1–F6, 이 중 F4/F5/F6은 음색묶음에서 지정)와 극영점 비강분기를 병렬로 통과시킵니다. 무성마찰음은 별도 병렬 잡음경로로 처리한 뒤 입술방사(+6 dB/oct)를 거쳐 출력합니다.',
-    'about.p2': '기본 인성 출력은 16kHz 단음도이며, 도구띠의 「HiFi」를 켜면 원생 48kHz B방식 합성을 사용할 수 있습니다.',
+    'about.p2': '보컬은 기본적으로 HiFi 모드 B에서 네이티브 48 kHz 모노로 합성됩니다. 도구 모음에서 「HiFi」를 끄면 16 kHz로 전환됩니다.',
     'ctx.aria': '오른단추 차림표',
 
     /* ---- Batch Lyrics ---- */
