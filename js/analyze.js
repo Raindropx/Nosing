@@ -627,17 +627,18 @@
 
       var rms2 = lv.rms * lv.rms;
       var weight = db.map(function (v, idx2) {
-        var relW = clamp((v - peak + 50) / 16, 0, 1);
-        var cohW = clamp((cohArr[idx2] - 0.28) / 0.36, 0, 1);
+        var fk = hz[idx2];
+        var relW = clamp((v - peak + 44) / 14, 0, 1);
+        var cohW = clamp((cohArr[idx2] - 0.40) / 0.36, 0, 1);
         var snrW = 1;
         if (silPow) {
-          var si = clamp(Math.round(hz[idx2] / silBinHz), 0, silPow.length - 1);
+          var si = clamp(Math.round(fk / silBinHz), 0, silPow.length - 1);
           var floorPow = silPow[si] * (f0 / Math.max(20, silBinHz * 2));
           var absHPow = Math.pow(10, v / 10) * rms2;
-          snrW = clamp((absHPow / Math.max(floorPow, 1e-20) - 3.0) / 8.0, 0, 1);
+          snrW = clamp((absHPow / Math.max(floorPow, 1e-20) - 3.5) / 8.5, 0, 1);
         }
-        var w = relW * (0.15 + 0.85 * cohW) * snrW;
-        return hz[idx2] <= 6500 ? w : w * 0.65;
+        var w = relW * (0.12 + 0.88 * cohW) * snrW;
+        return fk <= 5400 ? w : w * 0.45;
       });
       var eLow = 0, nLow = 0, eMid = 0, nMid = 0;
       for (var hi = 0; hi < hz.length; hi++) {
@@ -676,6 +677,18 @@
       }
       frames = selected.slice(0, 72);
     }
+    // Sample 40 evenly-spaced voiced windows across the full clip (including natural vibrato/prosody) for true phrase-wide HNR
+    var voicedLevels = levels.filter(function (v) { return v.rms >= threshold * 0.75; });
+    var hnrWindows = [];
+    var nV = Math.min(40, voicedLevels.length);
+    for (var hs = 0; hs < nV; hs++) {
+      var lvH = voicedLevels[Math.floor((hs + 0.5) * voicedLevels.length / nV)];
+      var pH = yinPitch(pcm, lvH.off, yinWin, rate, 56, 1100);
+      if (pH && pH.clarity >= 0.55) {
+        hnrWindows.push({ center: (lvH.off + (yinWin >> 1)) / rate, f0: pH.f0 });
+      }
+    }
+    Object.defineProperty(frames, '_hnrWindows', { value: hnrWindows, enumerable: false });
     return frames;
   }
 
@@ -687,7 +700,8 @@
       var sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
       for (var i = 0; i < f.hz.length; i++) {
         if (f.hz[i] > 6000) break;
-        var w = f.weight[i];
+        // Downweight H1 when estimating broad spectral tilt so falsetto H1 doesn't skew 2.4-4.8 kHz centroid
+        var w = f.weight[i] * (i === 0 ? 0.35 : 1.0);
         var x = Math.log2(i + 1), y = f.db[i];
         sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
       }
@@ -700,8 +714,9 @@
       for (var p = 0; p < f.hz.length && f.hz[p] <= 6000; p++) {
         var dv = f.db[p] - (intercept + slope * Math.log2(p + 1));
         det.push(dv);
-        if (dv > peak) peak = dv;
+        if (p >= 1 && dv > peak) peak = dv;
       }
+      if (!isFinite(peak) && det.length) peak = det[0];
       if (!det.length) return;
       for (var g = 8; g < G; g++) {
         var hz = g * step;
@@ -716,22 +731,23 @@
     });
     for (var g2 = 0; g2 < G; g2++) if (wts[g2] > 0) acc[g2] /= wts[g2];
     var num = 0, den = 0;
-    for (var g3 = Math.round(2200 / step); g3 <= Math.round(5200 / step); g3++) {
+    for (var g3 = Math.round(2200 / step); g3 <= Math.round(5000 / step); g3++) {
       if (wts[g3] < 3) continue;
-      var w2 = Math.pow(10, Math.max(-18, acc[g3]) / 20);
+      var w2 = Math.pow(10, Math.max(-20, acc[g3]) / 20);
       num += g3 * step * w2; den += w2;
     }
-    var hiCent = den > 0 ? num / den : 3500;
+    var hiCent = den > 0 ? num / den : 3480;
     var eM = 0, nM = 0, eF = 0, nF = 0;
     for (var gm = Math.round(2400 / step); gm <= Math.round(3400 / step); gm++) if (wts[gm] >= 3) { eM += acc[gm]; nM++; }
-    for (var gf = Math.round(3500 / step); gf <= Math.round(4800 / step); gf++) if (wts[gf] >= 3) { eF += acc[gf]; nF++; }
+    for (var gf = Math.round(3500 / step); gf <= Math.round(4700 / step); gf++) if (wts[gf] >= 3) { eF += acc[gf]; nF++; }
     var diffMF = (nM ? eM / nM : 0) - (nF ? eF / nF : 0);
 
-    var scaleUpper = clamp(1.00 + (hiCent - 3500) / 1650 - 0.020 * diffMF, 0.78, 1.28);
+    // Since height=170 (heightScale=1.00), neutral 160cm voices center near fScale ~ 1.09
+    var scaleUpper = clamp(1.09 + (hiCent - 3480) / 1550 - 0.022 * diffMF, 0.80, 1.30);
     var f0s = frames.map(function (f) { return f.f0; }).sort(function (a, b) { return a - b; });
-    var p20 = f0s[Math.floor(f0s.length * 0.20)] || 180;
-    var scaleF0 = clamp(0.94 + 0.20 * Math.log2(clamp(p20, 85, 450) / 150), 0.78, 1.28);
-    return clamp(0.62 * scaleUpper + 0.38 * scaleF0, 0.80, 1.28);
+    var p18 = f0s[Math.floor(f0s.length * 0.18)] || 180;
+    var scaleF0 = clamp(0.95 + 0.21 * Math.log2(clamp(p18, 85, 420) / 150), 0.80, 1.28);
+    return clamp(0.72 * scaleUpper + 0.28 * scaleF0, 0.80, 1.28);
   }
 
   /* ==========================================================================
@@ -762,9 +778,10 @@
     }
   }
 
-  function hpcCoeffsModel(f6) {
+  function hpcCoeffsModel(f6, sampleRate) {
+    var rate = sampleRate || SR48;
     var fc = clamp(2850 * ((f6 || 5200) / 5200), 2500, 3450);
-    var A = Math.pow(10, 12.5 / 40), w0 = 2 * Math.PI * fc / SR48;
+    var A = Math.pow(10, 12.5 / 40), w0 = 2 * Math.PI * fc / rate;
     var cw0 = Math.cos(w0), sw0 = Math.sin(w0), alpha = sw0 / (2 * 0.56);
     var tsa = 2 * Math.sqrt(A) * alpha;
     var a0 = (A + 1) - (A - 1) * cw0 + tsa;
@@ -874,11 +891,13 @@
 
     var f6 = pairs[5] ? pairs[5][0] : 5200;
     var f5 = pairs[4] ? pairs[4][0] : 4200;
-    var hc = studio ? hpcCoeffsModel(f6) : null;
-    var useWideCont = studio && (fid > 0 || Array.isArray(t.hfCoherence));
-    var gJoin = useWideCont ? evalTractMagAt(0.5 * (f5 + f6), rate, coeff, fgCoeffs, hc) : 0;
+    var useHpc = studio || fid > 0;
+    var hc = useHpc ? hpcCoeffsModel(f6, rate) : null;
+    var useWideCont = (studio && (fid > 0 || Array.isArray(t.hfCoherence))) || (!studio && fid > 0);
+    var joinHz = Math.min(rate * 0.45, Math.max(2200, 0.5 * (f5 + f6)));
+    var gJoin = useWideCont ? evalTractMagAt(joinHz, rate, coeff, fgCoeffs, hc) : 0;
 
-    // Exact Studio lip radiation filter fRad(F1, lip) matching #11
+    // Exact Studio lip radiation filter fRad(F1, lip) matching #11 / 3c739ce
     var fRad = studio ? clamp(5000 + 2.0 * (pairs[0][0] - 450) - 1900 * lip, 3800, 6800) : 0;
     var aRad = studio ? Math.exp(-2 * Math.PI * fRad / SR48) : 0;
     var radNum2 = studio ? (1 - aRad) * (1 - aRad) : 1;
@@ -888,7 +907,8 @@
     var harm = t.harm || NSG.defaultHarm();
     var s16 = clamp((harm[15] - harm[11]) * INV_LOG2_16_12, -30, 6);
     var tailDb = t.harmTailDb === undefined ? (NSG.TAIL_DB_OCT || -12) : t.harmTailDb;
-    var eqCurve = Array.isArray(t.vocalEq) ? t.vocalEq : (studio ? (t.modeBOutEq || t.outEq || null) : (t.outEq || null));
+    var eqCurve = studio ? (Array.isArray(t.vocalEq) ? t.vocalEq : (t.modeBOutEq || t.outEq || null))
+                         : (Array.isArray(t.outEq) ? t.outEq : (Array.isArray(t.vocalEq) ? t.vocalEq : null));
 
     return {
       studio: !!studio,
@@ -1002,8 +1022,22 @@
         var radPow = m.radNum2 / Math.max(1e-9, m.radDenB - m.rad2A * cw);
         out[i] = dbSrc + TEN_OVER_LN10 * Math.log(Math.max(1e-24, g2 * (2 - 2 * cw) * radPow));
       } else {
+        if (hc) {
+          var hNr16 = hc[0] + hc[1] * cw + hc[2] * c2w, hNi16 = -(hc[1] * sw + hc[2] * s2w);
+          var hDr16 = 1 + hc[3] * cw + hc[4] * c2w, hDi16 = -(hc[3] * sw + hc[4] * s2w);
+          g2 *= (hNr16 * hNr16 + hNi16 * hNi16) / (hDr16 * hDr16 + hDi16 * hDi16 + 1e-18);
+        }
+        if (m.useWideCont && hz > m.f6) {
+          var uNb = clamp((hz - m.f6) / 1200, 0, 1);
+          var wNb = uNb * uNb * (3 - 2 * uNb);
+          var tMag = Math.max(1e-4, Math.sqrt(Math.max(0, g2)));
+          var cont = clamp((m.gJoin * Math.pow(hz / m.f6, -0.5)) / tMag, 1, 160);
+          var mult = 1 + fid * wNb * (cont - 1);
+          g2 *= mult * mult;
+        }
         var lp16 = (1 - LP_6K) * (1 - LP_6K) / Math.max(1e-9, lpSq1 - twoLp * cw);
-        out[i] = dbSrc + TEN_OVER_LN10 * Math.log(Math.max(1e-24, g2 * (2 - 2 * cw) * lp16));
+        var lp16Blend = fid > 0 ? (fid + (1 - fid) * Math.sqrt(lp16)) : Math.sqrt(lp16);
+        out[i] = dbSrc + TEN_OVER_LN10 * Math.log(Math.max(1e-24, g2 * (2 - 2 * cw) * lp16Blend * lp16Blend));
       }
     }
     return out;
@@ -1081,7 +1115,7 @@
   function matchFrames(frames, t, labels) {
     var total = 0, selected = new Array(frames.length);
     var models = buildModelMap(t, labels, frames);
-    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 12500) : Math.min(modelMaxHz, 7200);
+    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 7600) : Math.min(modelMaxHz, 6800);
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i], pb = pitchBucketOf(f.f0);
       var nLim = activePartialsForFrame(f, rateLim);
@@ -1107,7 +1141,7 @@
   /* Soft top-3 posterior vowel mixture per frame: eliminates discrete-vowel quantization bleed! */
   function matchFramesSoft(frames, t) {
     var models = buildModelMap(t, null, frames);
-    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 12500) : Math.min(modelMaxHz, 7200);
+    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 7600) : Math.min(modelMaxHz, 6800);
     var labels = new Array(frames.length), softModels = new Array(frames.length), totalErr = 0;
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i], pb = pitchBucketOf(f.f0);
@@ -1133,7 +1167,7 @@
       }
       softModels[i] = blended;
     }
-    return { error: totalErr / Math.max(1, frames.length), labels: labels, softPreds: softModels };
+    return { error: totalErr / Math.max(1, frames.length), labels: labels, softModels: softModels, softPreds: softModels };
   }
 
   function differenceDetilted(frame, model, nLim) {
@@ -1163,7 +1197,7 @@
   function matchFramesDetilted(frames, t, labels) {
     var total = 0, selected = new Array(frames.length), slopes = new Array(frames.length);
     var models = buildModelMap(t, labels, frames);
-    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 9500) : Math.min(modelMaxHz, 7000);
+    var rateLim = modelStudioMode ? Math.min(modelMaxHz, 6800) : Math.min(modelMaxHz, 6200);
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i], pb = pitchBucketOf(f.f0);
       var nLim = activePartialsForFrame(f, rateLim);
@@ -1207,8 +1241,11 @@
       if (train[ti].f0 <= 295) lowIdx.push(ti);
     }
     if (lowIdx.length < 4) {
+      var medAllF0 = median(train.map(function (f) { return f.f0; }));
+      var hiRegW = clamp((medAllF0 - 310) / 110, 0, 1);
       t.bwScale = 1.0;
-      t.bwRatio = [1, 1, 1];
+      // Cushion narrow F1 resonance on high sopranos (>310 Hz) so closed vowels (/i/, /u/) don't spike H1 by +12 dB
+      t.bwRatio = [+(1 + 0.38 * hiRegW).toFixed(2), +(1 + 0.08 * hiRegW).toFixed(2), 1];
       return;
     }
     var confW = clamp(lowIdx.length / 18, 0.25, 1.0);
@@ -1230,8 +1267,8 @@
     var subTrain = lowIdx.map(function (idx0) { return train[idx0]; });
     var subLabels = lowIdx.map(function (idx0) { return labels[idx0]; });
 
-    var bestBw = 1.0, bestLoss = Infinity;
-    for (var bw = 0.76; bw <= 1.38; bw += 0.04) {
+    var bestBw = 1.02, bestLoss = Infinity;
+    for (var bw = 0.88; bw <= 1.32; bw += 0.04) {
       t.bwScale = +bw.toFixed(3);
       var modelsBw = buildModelMap(t, subLabels, subTrain);
       var modelProm = [0, 0, 0];
@@ -1245,17 +1282,17 @@
       var modelAll = (modelProm[0] + modelProm[1] + modelProm[2]) / 3;
       var promLoss = Math.pow(modelAll - targetAll, 2) +
         0.35 * (Math.pow(modelProm[0] - targetProm[0], 2) + Math.pow(modelProm[1] - targetProm[1], 2) + Math.pow(modelProm[2] - targetProm[2], 2)) +
-        1.6 * Math.pow(bw - 1.0, 2);
+        2.0 * Math.pow(bw - 1.02, 2);
       if (promLoss < bestLoss) { bestLoss = promLoss; bestBw = +bw.toFixed(3); }
     }
-    t.bwScale = +(1.0 + (bestBw - 1.0) * confW).toFixed(3);
+    t.bwScale = +(1.02 + (bestBw - 1.02) * confW).toFixed(3);
 
     var bwRatio = [1, 1, 1];
     t.bwRatio = bwRatio;
     for (var bIdx = 0; bIdx < 3; bIdx++) {
       if (counts[bIdx] < 4) continue;
       var bestR = 1.0, bestDiff = Infinity;
-      for (var r = 0.75; r <= 1.32; r += 0.04) {
+      for (var r = 0.86; r <= 1.26; r += 0.04) {
         bwRatio[bIdx] = +r.toFixed(2);
         var modelsR = buildModelMap(t, subLabels, subTrain);
         var mp = 0;
@@ -1264,7 +1301,7 @@
           var pred2 = predictedWithModel(f2, modelsR[subLabels[idx2] + '@' + pb2], nLim2);
           mp += bandProminence(f2.hz, pred2, f2.weight, bands[bIdx][0], bands[bIdx][1], nLim2) / counts[bIdx];
         }
-        var d = Math.abs(mp - targetProm[bIdx]) + 0.80 * Math.abs(r - 1);
+        var d = Math.abs(mp - targetProm[bIdx]) + 0.95 * Math.abs(r - 1);
         if (d < bestDiff) { bestDiff = d; bestR = +r.toFixed(2); }
       }
       bwRatio[bIdx] = +(1.0 + (bestR - 1.0) * confW).toFixed(2);
@@ -1282,46 +1319,46 @@
     t.pitchTilt = 0;
     t.harmTailDb = -12;
 
-    // 1) Fit chest glottal peak (300*sc Hz) & Hz-axis glottalTiltDbOct + pitchTilt jointly before harm[0..15]
-    var bestGlot = 0.15, bestGlotScore = Infinity;
-    [0, 0.12, 0.25, 0.42, 0.62, 0.85].forEach(function (gAmt) {
+    // 1) Fit chest glottal peak (300*sc Hz): taper to 0 above 335 Hz so soprano H1 (~400 Hz) isn't artificially boosted!
+    var maxGlot = clamp((340 - refF0) / 85, 0, 0.85);
+    var bestGlot = 0, bestGlotScore = Infinity;
+    [0, 0.12, 0.25, 0.42, 0.62, 0.85].forEach(function (gRaw) {
+      var gAmt = +Math.min(gRaw, maxGlot).toFixed(2);
       t.glottal = gAmt;
       var m = matchFramesDetilted(train, t, labels);
-      var sc = m.error + 0.15 * Math.pow(gAmt - 0.18, 2);
+      var sc = m.error + 0.12 * Math.pow(gAmt - Math.min(0.16, maxGlot), 2);
       if (sc < bestGlotScore) { bestGlotScore = sc; bestGlot = gAmt; }
     });
     t.glottal = bestGlot;
 
-    // 2) Deconvolve vocal tract using soft top-3 vowel mixture to estimate Hz-slope vs k-slope vs pitchTilt
+    // 2) Deconvolve vocal tract using soft top-3 vowel mixture to estimate k-axis tiltDb & gentle Hz-axis glottalTiltDbOct
     var softBase = matchFramesSoft(train, t);
     var frameHzSlopes = [], frameOcts = [];
-    // Weighted ridge regression on y_{f,k} = a_f + b_hz * log2(f_k/1000) + b_k * log2(k) + b_pt * oct_f * log2(k)
     var gHzList = [];
     for (var fi = 0; fi < train.length; fi++) {
       var fr = train[fi], pred0 = softBase.softPreds[fi], n = pred0.length;
       var sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
       for (var k = 0; k < n; k++) {
-        if (fr.hz[k] > Math.min(modelMaxHz, 9500)) break;
-        var w = fr.weight[k] * (fr.hz[k] <= 4800 ? 1.0 : 0.45);
-        if (w <= 0) continue;
+        if (fr.hz[k] > Math.min(modelMaxHz, 5600)) break;
+        var w = fr.weight[k];
+        if (w <= 0.05) continue;
         var x = Math.log2(Math.max(80, fr.hz[k]) / 1000);
         var y = fr.db[k] - pred0[k];
         sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
       }
-      if (sw > 1e-6) {
+      if (sw > 1.5) {
         var mx = sx / sw, my = sy / sw;
         var vx = sxx - sw * mx * mx, cov = sxy - sw * mx * my;
-        var sl = vx > 0.08 ? clamp(cov / (vx + 0.05), -14, 10) : 0;
+        var sl = vx > 0.08 ? clamp(cov / (vx + 0.04), -16, 10) : 0;
         gHzList.push(sl);
         frameHzSlopes.push(sl);
         frameOcts.push(clamp(Math.log2(Math.max(40, fr.f0) / refF0), -1.5, 1.5));
       }
     }
-    // Split spectral tilt cleanly: 72% into Hz-anchored glottalTiltDbOct (stays at fixed Hz across pitch shifts!),
-    // 28% into harmonic-order tiltDb (bounded tightly so H1..H16 never runs away!)
+    // Carry speaker spectral slope cleanly in k-axis tiltDb while keeping glottalTiltDbOct gentle (±1.8 dB/oct)
     var medSlope = gHzList.length ? median(gHzList) : 0;
-    t.glottalTiltDbOct = +clamp(medSlope * 0.72, -14, 9).toFixed(2);
-    t.tiltDb = +clamp(medSlope * 0.28, -4.2, 4.2).toFixed(2);
+    t.glottalTiltDbOct = +clamp(medSlope * 0.16, -1.8, 1.8).toFixed(2);
+    t.tiltDb = +clamp(medSlope * 0.52, -6.5, 6.5).toFixed(2);
 
     if (frameOcts.length >= 8) {
       var mOct = frameOcts.reduce(function (a, b) { return a + b; }, 0) / frameOcts.length;
@@ -1333,225 +1370,330 @@
       t.pitchTilt = vOct > 0.30 ? +clamp(covOct / (vOct + 0.25) * 0.60, -4.5, 4.5).toFixed(2) : 0;
     }
 
-    // 3) Estimate modal baseRd from vocal-tract-deconvolved H1*-H2* (only frames where F1 is safely separated from H1)
+    // 3) Estimate modal baseRd conservatively so Studio LF Rd never double-counts H1-H2 on top of harm[0..15]!
     var softWithTilt = matchFramesSoft(train, t);
     var h1h2Res = [];
     for (var ri = 0; ri < train.length; ri++) {
       var rf = train[ri], rPred = softWithTilt.softPreds[ri];
       if (rPred.length >= 2 && rf.weight[0] >= 0.75 && rf.weight[1] >= 0.75) {
-        // Predicted H1-H2 includes defaultHarm()[0] - defaultHarm()[1] = +12 dB pre-rad + glottalTilt + tract
         var obsDiff = rf.db[0] - rf.db[1];
         var modDiff = rPred[0] - rPred[1];
-        // Deconvolved H1*-H2* relative to default -12 dB/oct (+12 dB pre-rad):
         var h1h2Star = 12.0 + (obsDiff - modDiff);
         var lbl = softWithTilt.labels[ri];
         var f1Approx = (NSG.PHONES[lbl] ? NSG.PHONES[lbl].f[0] : 500) * (t.fScale || 1);
-        // Downweight/skip frames where H1 sits directly atop a narrow F1 resonance (high soprano bias guard)
         if (Math.abs(rf.f0 - f1Approx) > rf.f0 * 0.22 || rf.f0 < 320) {
           h1h2Res.push(h1h2Star);
         }
       }
     }
     var medH1H2Star = h1h2Res.length >= 3 ? median(h1h2Res) : 11.0;
-    t.baseRd = +clamp(1.05 + 0.082 * (medH1H2Star - 11.0), 0.55, 2.15).toFixed(3);
+    t.baseRd = +clamp(1.05 + 0.032 * (medH1H2Star - 11.0), 0.80, 1.32).toFixed(3);
 
-    // 4) Unbiased L2-shrunk harm[0..15] residual (anchored to full-band weighted mean, NEVER raw H1 bin r0!)
+    // 4) Unbiased harm[0..15] residual (preserves full falsetto H1-H2 contrast up to +22 dB & steep -18 dB/oct rolloffs!)
     var harmRes = Array.from({ length: 16 }, function () { return []; });
     var tailSlopes = [];
+    var tailModels = buildModelMap(t, softWithTilt.labels, train);
     for (var hi2 = 0; hi2 < train.length; hi2++) {
       var hf = train[hi2], hPred = softWithTilt.softPreds[hi2];
-      var diff = difference(hf, hPred, hPred.length);
-      for (var h = 0; h < Math.min(16, diff.residual.length); h++) {
-        if (hf.weight[h] >= 0.65) harmRes[h].push(diff.residual[h]);
+      var diff16 = difference(hf, hPred, Math.min(16, hPred.length));
+      for (var h = 0; h < Math.min(16, diff16.residual.length); h++) {
+        if (hf.weight[h] >= 0.65) harmRes[h].push(diff16.residual[h]);
       }
-      // Measure coherent harmonic residual slope above k=16 for harmTailDb (ignore noise-dominated partials!)
-      if (diff.residual.length >= 20) {
+      var nWide = activePartialsForFrame(hf, Math.min(modelMaxHz, 9500));
+      if (nWide >= 20) {
+        var pbT = pitchBucketOf(hf.f0);
+        var predWide = predictedWithModel(hf, tailModels[softWithTilt.labels[hi2] + '@' + pbT], nWide);
+        var diffWide = difference(hf, predWide, nWide);
         var rAnchorSum = 0, rAnchorCnt = 0;
-        for (var ha = 11; ha < Math.min(16, diff.residual.length); ha++) {
-          if (hf.weight[ha] >= 0.60 && hf.coh[ha] >= 0.55) { rAnchorSum += diff.residual[ha]; rAnchorCnt++; }
+        for (var ha = 11; ha < Math.min(16, diffWide.residual.length); ha++) {
+          if (hf.weight[ha] >= 0.60 && hf.coh[ha] >= 0.55) { rAnchorSum += diffWide.residual[ha]; rAnchorCnt++; }
         }
         if (rAnchorCnt >= 2) {
           var rAnchor = rAnchorSum / rAnchorCnt;
           var tsW = 0, tsX = 0, tsY = 0, tsXX = 0, tsXY = 0;
-          for (var hk = 16; hk < diff.residual.length; hk++) {
+          for (var hk = 16; hk < diffWide.residual.length; hk++) {
             var wk = hf.weight[hk];
             if (wk < 0.72 || hf.coh[hk] < 0.65) continue;
             var xk = (hk + 1 <= 128 ? LOG2_H[hk + 1] : Math.log2(hk + 1)) - 3.85;
-            var yk = diff.residual[hk] - rAnchor;
+            var yk = diffWide.residual[hk] - rAnchor;
             tsW += wk; tsX += wk * xk; tsY += wk * yk; tsXX += wk * xk * xk; tsXY += wk * xk * yk;
           }
           if (tsW >= 2.5) {
             var mxT = tsX / tsW, myT = tsY / tsW, vxT = tsXX - tsW * mxT * mxT;
-            if (vxT > 0.08) tailSlopes.push(clamp((tsXY - tsW * mxT * myT) / (vxT + 0.08), -14, 4));
+            if (vxT > 0.08) tailSlopes.push(clamp((tsXY - tsW * mxT * myT) / (vxT + 0.08), -15, 4));
           }
         }
       }
     }
 
-    var rawMed = harmRes.map(function (arr, kIdx) {
-      if (arr.length < 3) return 0;
-      var shrink = arr.length >= 8 ? 0.65 : 0.40;
-      // Stronger shrinkage on H1 (k=0) so F1 proximity never shifts the entire H2..H16 table!
-      if (kIdx === 0) shrink *= 0.65;
-      return clamp(median(arr) * shrink, -5.5, 5.5);
-    });
-    // Remove residual log-harmonic linear trend from rawMed[0..15] into tiltDb so harm[0..15] captures pure pulse shape
+    var medRes = harmRes.map(function (arr) { return arr.length >= 3 ? median(arr) : 0; });
+    var r0 = harmRes[0].length >= 4 ? clamp(medRes[0], -12, 18) : clamp(medRes[0], -5, 5);
+    var delta = medRes.map(function (v, idx) { return idx === 0 ? 0 : v - r0; });
+
+    // Extract residual log-harmonic slope across k=2..16 into tiltDb & subtract ONLY the exact applied tilt change!
     var sW = 0, sX = 0, sY = 0, sXX = 0, sXY = 0;
-    for (var k2 = 0; k2 < 16; k2++) {
+    for (var k2 = 1; k2 < 16; k2++) {
       if (harmRes[k2].length < 3) continue;
-      var lx = LOG2_H[k2 + 1], ly = rawMed[k2];
+      var lx = LOG2_H[k2 + 1], ly = delta[k2];
       sW += 1; sX += lx; sY += ly; sXX += lx * lx; sXY += lx * ly;
     }
-    if (sW >= 5) {
+    if (sW >= 4) {
       var mX = sX / sW, mY = sY / sW, vX = sXX - sW * mX * mX;
-      var dSlope = vX > 0.1 ? clamp((sXY - sW * mX * mY) / vX, -2.5, 2.5) : 0;
-      t.tiltDb = +clamp(t.tiltDb + dSlope * 0.7, -5.5, 5.5).toFixed(2);
-      for (var k3 = 0; k3 < 16; k3++) rawMed[k3] -= dSlope * LOG2_H[k3 + 1];
+      var dSlope = vX > 0.08 ? clamp((sXY - sW * mX * mY) / vX, -4.5, 4.5) : 0;
+      var nextTilt = +clamp(t.tiltDb + dSlope * 0.78, -8.5, 7.5).toFixed(2);
+      var appliedTilt = nextTilt - t.tiltDb;
+      t.tiltDb = nextTilt;
+      for (var k3 = 1; k3 < 16; k3++) delta[k3] -= appliedTilt * LOG2_H[k3 + 1];
     }
 
-    // Smooth higher harmonics k >= 4 while keeping H1..H4 glottal pulse contrast crisp
-    var smoothed = rawMed.slice();
-    for (var k4 = 3; k4 < 15; k4++) {
-      smoothed[k4] = 0.25 * rawMed[k4 - 1] + 0.50 * rawMed[k4] + 0.25 * rawMed[k4 + 1];
-    }
-    smoothed[15] = 0.35 * rawMed[14] + 0.65 * rawMed[15];
-
-    var h0Anchor = clamp(smoothed[0], -3.8, 3.8);
     var baseHarm = NSG.defaultHarm();
     var newHarm = [0];
     for (var hIdx = 1; hIdx < 16; hIdx++) {
-      var dVal = clamp(smoothed[hIdx] - h0Anchor, -7.5, 7.5);
-      var val = baseHarm[hIdx] + dVal;
-      newHarm.push(+clamp(Math.round(val * 10) / 10, -58, 3));
+      var dVal = delta[hIdx];
+      if (hIdx >= 4 && hIdx < 15) dVal = 0.25 * delta[hIdx - 1] + 0.50 * delta[hIdx] + 0.25 * delta[hIdx + 1];
+      else if (hIdx === 15) dVal = 0.35 * delta[14] + 0.65 * delta[15];
+      var shrink = harmRes[hIdx].length >= 6 ? 0.76 : (harmRes[hIdx].length >= 3 ? 0.48 : 0);
+      var val = baseHarm[hIdx] + clamp(dVal * shrink, -15.0, 11.5);
+      newHarm.push(+clamp(Math.round(val * 10) / 10, -58, 2));
     }
     t.harm = newHarm;
 
     var s16Local = (newHarm[15] - newHarm[11]) * INV_LOG2_16_12;
-    var baseTail = clamp(s16Local, -20, -9);
+    var baseTail = clamp(s16Local, -22, -8.5);
     if (tailSlopes.length >= 4) {
-      t.harmTailDb = +clamp(0.45 * baseTail + 0.55 * (-12 + median(tailSlopes) * 0.65), -24, -8.5).toFixed(1);
+      t.harmTailDb = +clamp(0.45 * baseTail + 0.55 * (-12 + median(tailSlopes) * 0.75), -25, -8.0).toFixed(1);
     } else {
-      t.harmTailDb = +clamp(0.5 * (-12) + 0.5 * baseTail, -20, -9).toFixed(1);
+      t.harmTailDb = +clamp(0.45 * (-12) + 0.55 * baseTail, -22, -8.5).toFixed(1);
     }
   }
 
-  /* ---------- Fit Dynamic Formant Peak Gains formantGainDb[0..3] ---------- */
+  /* ---------- Fit Dynamic Formant Peak Gains formantGainDb[0..3] (Zero-Mean Prominence Balance) ---------- */
   function fitFormantGainDb(train, t) {
     var fg = [0, 0, 0, 0];
     t.formantGainDb = fg;
-    var regW = 0.045;
+    // Regularize strongly & enforce zero-mean across F1..F4 so discrete template mismatch never flattens all poles!
+    var regW = 0.42;
     for (var pass = 0; pass < 2; pass++) {
-      var stepDb = pass === 0 ? 1.8 : 0.8;
-      var labels = matchFrames(train, t).labels;
+      var stepDb = pass === 0 ? 1.0 : 0.5;
       for (var m = 0; m < 4; m++) {
-        var curVal = fg[m], bestVal = curVal;
-        var baseErr = matchFrames(train, t, labels).error + regW * curVal * curVal;
-        [-2, -1, 1, 2].forEach(function (mul) {
-          var cand = +clamp(curVal + mul * stepDb, -7.5, 7.5).toFixed(2);
-          fg[m] = cand;
-          var e = matchFrames(train, t, labels).error + regW * cand * cand;
-          if (e + 0.008 < baseErr) { baseErr = e; bestVal = cand; }
+        var baseSnap = fg.slice();
+        var bestSnap = baseSnap.slice();
+        var reg0 = regW * (baseSnap[0] * baseSnap[0] + baseSnap[1] * baseSnap[1] + baseSnap[2] * baseSnap[2] + baseSnap[3] * baseSnap[3]);
+        var baseErr = matchFramesSoft(train, t).error + reg0;
+        [-1, 1].forEach(function (mul) {
+          var cand = baseSnap.slice();
+          cand[m] = clamp(cand[m] + mul * stepDb, -2.4, 2.4);
+          var meanFg = (cand[0] + cand[1] + cand[2] + cand[3]) * 0.25;
+          for (var j = 0; j < 4; j++) fg[j] = +clamp(cand[j] - meanFg, -2.4, 2.4).toFixed(2);
+          var regC = regW * (fg[0] * fg[0] + fg[1] * fg[1] + fg[2] * fg[2] + fg[3] * fg[3]);
+          var e = matchFramesSoft(train, t).error + regC;
+          if (e + 0.012 < baseErr) { baseErr = e; bestSnap = fg.slice(); }
         });
-        fg[m] = bestVal;
+        for (var r = 0; r < 4; r++) fg[r] = bestSnap[r];
       }
     }
   }
 
-  /* ---------- Wideband hfCoherence[0..15], noiseEq[0..31], and Calibrated breath ---------- */
-  function fitWidebandCoherenceAndNoise(frames, silenceInfo, rate, t) {
+  /* ---------- Leakage-Free Cycle-Synchronous HNR & Wideband Coherence / Noise ---------- */
+  function refineCyclePeriod(pcm, rate, centerSample, f0Hint) {
+    var expP = rate / f0Hint;
+    var lagMin = Math.max(12, Math.floor(expP * 0.86));
+    var lagMax = Math.min(1024, Math.ceil(expP * 1.16));
+    var winLen = Math.min(Math.round(rate * 0.030), Math.max(128, Math.round(expP * 3.5)));
+    var start = Math.round(centerSample - winLen * 0.5);
+    if (start < 0 || start + winLen + lagMax >= pcm.length) return { f0: f0Hint, clarity: 0 };
+    var e0 = 0;
+    for (var i = 0; i < winLen; i += 2) e0 += pcm[start + i] * pcm[start + i];
+    if (e0 < 1e-12) return { f0: f0Hint, clarity: 0 };
+    var bestLag = Math.round(expP), bestC = -1;
+    var corr = new Float64Array(lagMax - lagMin + 1);
+    for (var lag = lagMin; lag <= lagMax; lag++) {
+      var xy = 0, e1 = 0;
+      for (var j = 0; j < winLen; j += 2) {
+        var a = pcm[start + j], b = pcm[start + j + lag];
+        xy += a * b; e1 += b * b;
+      }
+      var c = xy / Math.sqrt(e0 * e1 + 1e-24);
+      corr[lag - lagMin] = c;
+      if (c > bestC) { bestC = c; bestLag = lag; }
+    }
+    var idx = bestLag - lagMin, period = bestLag;
+    if (idx > 0 && idx < corr.length - 1) {
+      var den = corr[idx - 1] - 2 * corr[idx] + corr[idx + 1];
+      if (den < -1e-12) period += clamp(0.5 * (corr[idx - 1] - corr[idx + 1]) / den, -0.5, 0.5);
+    }
+    return { f0: rate / period, clarity: Math.max(0, bestC) };
+  }
+
+  function measureFrameCycleHnr(pcm, rate, centerSec, f0Hint, silenceInfo) {
+    var centerSample = centerSec * rate;
+    var loc = refineCyclePeriod(pcm, rate, centerSample, f0Hint);
+    var f0Local = loc.clarity >= 0.50 ? loc.f0 : f0Hint;
+    var period0 = rate / f0Local;
+    var cycles = clamp(Math.floor(0.048 * f0Local), 5, 10);
+    var totalSpan = cycles * period0;
+    var start0 = centerSample - totalSpan * 0.5;
+    if (start0 < 2 || start0 + totalSpan + period0 + 4 >= pcm.length) return null;
+
+    var pStart = rate / refineCyclePeriod(pcm, rate, start0 + totalSpan * 0.25, f0Local).f0;
+    var pEnd = rate / refineCyclePeriod(pcm, rate, start0 + totalSpan * 0.75, f0Local).f0;
+    var dPeriod = Math.abs(pEnd - pStart) / period0 < 0.06 ? (pEnd - pStart) / Math.max(1, cycles * 0.5) : 0;
+    var pMid = 0.5 * (pStart + pEnd);
+    var pBase = Math.abs(pMid - period0) / period0 < 0.06 ? pMid - dPeriod * (cycles - 1) * 0.5 : period0;
+
+    var M = rate > 24000 ? 256 : 128, halfM = M >> 1;
+    var meanRe = new Float64Array(halfM), meanIm = new Float64Array(halfM);
+    var cycRe = new Array(cycles), cycIm = new Array(cycles);
+    var pos = start0;
+    for (var c = 0; c < cycles; c++) {
+      var pCur = pBase + c * dPeriod;
+      var re = new Float64Array(M), im = new Float64Array(M);
+      for (var j = 0; j < M; j++) {
+        var sPos = pos + (j / M) * pCur;
+        var ix = Math.floor(sPos), fr = sPos - ix;
+        var xm1 = pcm[ix - 1], x0 = pcm[ix], x1 = pcm[ix + 1], x2 = pcm[ix + 2];
+        var c1 = 0.5 * (x1 - xm1);
+        var c2 = xm1 - 2.5 * x0 + 2 * x1 - 0.5 * x2;
+        var c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+        re[j] = ((c3 * fr + c2) * fr + c1) * fr + x0;
+      }
+      pos += pCur;
+      NSG.fft(re, im);
+      cycRe[c] = re.slice(0, halfM);
+      cycIm[c] = im.slice(0, halfM);
+      for (var h = 1; h < halfM; h++) {
+        meanRe[h] += re[h] / cycles;
+        meanIm[h] += im[h] / cycles;
+      }
+    }
+
+    var f0Eff = rate / (pBase + dPeriod * (cycles - 1) * 0.5);
+    var maxHz = Math.min(rate * 0.45, 16500);
+    var cohMid = 0, noiMid = 0, cohHi = 0, noiHi = 0;
+    var varScale = 1 / (cycles - 1);
+    var silPow = silenceInfo ? silenceInfo.silencePow : null;
+    var silBinHz = silenceInfo ? silenceInfo.binHz : 20;
+    // Scale silence bin power (2*|X_bh|^2/sum(w)^2) to M-pt unwindowed DFT harmonic power (M^2 / 4 * sinusoidPow)
+    var silScale = (M * M * 0.25) * (f0Eff / Math.max(20, silBinHz * 1.8));
+    var hCoh = [], hNoi = [], hFreq = [];
+
+    for (var h2 = 1; h2 < halfM; h2++) {
+      var hz = h2 * f0Eff;
+      if (hz > maxHz) break;
+      var pCoh = meanRe[h2] * meanRe[h2] + meanIm[h2] * meanIm[h2];
+      var vSum = 0;
+      for (var c2 = 0; c2 < cycles; c2++) {
+        var dr = cycRe[c2][h2] - meanRe[h2];
+        var di = cycIm[c2][h2] - meanIm[h2];
+        vSum += dr * dr + di * di;
+      }
+      var pNoiRaw = vSum * varScale;
+      var pNoiClean = pNoiRaw;
+      if (silPow) {
+        var si = clamp(Math.round(hz / silBinHz), 0, silPow.length - 1);
+        var flr = silPow[si] * silScale;
+        if (pCoh + pNoiRaw > flr * 2.5) {
+          pNoiClean = Math.max(0, pNoiRaw - flr);
+        }
+      }
+      hFreq.push(hz);
+      hCoh.push(pCoh);
+      hNoi.push(pNoiClean);
+      // Accumulate raw cycle-synchronous HNR without floor subtraction (1:1 unbiased match with synthesis HNR)
+      if (hz >= 700 && hz <= 3800) {
+        cohMid += pCoh; noiMid += pNoiRaw;
+      } else if (hz >= 4000 && hz <= 10000) {
+        cohHi += pCoh; noiHi += pNoiRaw;
+      }
+    }
+    var hnrMid = cohMid + noiMid > 1e-20 ? clamp(10 * Math.log10((cohMid + 1e-24) / (noiMid + 1e-24)), -10, 42) : null;
+    var hnrHi = cohHi + noiHi > 1e-20 ? clamp(10 * Math.log10((cohHi + 1e-24) / (noiHi + 1e-24)), -15, 42) : null;
+    return { hnrMid: hnrMid, hnrHi: hnrHi, hFreq: hFreq, hCoh: hCoh, hNoi: hNoi, f0: f0Eff, M: M };
+  }
+
+  function fitWidebandCoherenceAndNoise(pcm, frames, silenceInfo, rate, t) {
     var hasWide = rate >= 32000;
     var cohBins = Array.from({ length: 16 }, function () { return []; });
     var noiseBins = Array.from({ length: 32 }, function () { return []; });
-    var midAperiodicRatios = [];
+    var hnrMids = [], hnrHis = [];
     var silPow = silenceInfo.silencePow, silBinHz = silenceInfo.binHz;
-    var maxAnalyzeHz = rate * 0.45;
 
-    frames.forEach(function (f) {
-      // Midrange harmonic reference power (300..3200 Hz)
-      var refDbSum = 0, refCnt = 0;
-      var hPowMid = 0, nPowMid = 0;
-      var rms2 = f.rms * f.rms;
-      for (var k = 0; k < f.hz.length; k++) {
-        var fk = f.hz[k];
-        if (fk >= 300 && fk <= 3200 && f.weight[k] > 0.3) {
-          refDbSum += f.db[k]; refCnt++;
-        }
-        var silIdx = clamp(Math.round(fk / silBinHz), 0, silPow.length - 1);
-        var absHarmPow = Math.pow(10, f.db[k] / 10) * rms2;
-        var absNoisePow = Math.pow(10, f.noiseDb[k] / 10) * rms2;
-        var floorPow = silPow[silIdx] * (f.f0 / Math.max(20, silBinHz * 2));
-        var snrOk = (absHarmPow + absNoisePow) > Math.max(floorPow * 4.5, 1e-16);
+    var steadyFrames = frames.filter(function (f) { return f.clarity >= 0.80 && f.glide <= 0.038; });
+    if (steadyFrames.length < 6) steadyFrames = frames;
 
-        if (fk >= 1100 && fk <= Math.min(6800, maxAnalyzeHz) && snrOk) {
-          var cleanN = Math.max(0, absNoisePow - floorPow * 1.15);
-          hPowMid += absHarmPow;
-          nPowMid += cleanN;
-        }
-        if (hasWide && fk >= 900 && fk <= maxAnalyzeHz && snrOk) {
-          var ci = clamp(Math.round(Math.log(Math.max(1000, fk) / 1000) / Math.log(18) * 15), 0, 15);
-          // Subtract silence floor from noise before computing true vocal coherence
-          var netNPow = Math.max(0, absNoisePow - floorPow * 1.15);
-          var netHPow = Math.max(0, absHarmPow - 0.35 * netNPow);
-          var trueCoh = Math.sqrt(netHPow / Math.max(1e-24, netHPow + netNPow));
-          cohBins[ci].push(clamp(trueCoh, 0.08, 0.995));
+    steadyFrames.forEach(function (f) {
+      var cyc = measureFrameCycleHnr(pcm, rate, f.time, f.f0, silenceInfo);
+      if (!cyc) return;
+      if (cyc.hnrMid !== null) hnrMids.push(cyc.hnrMid);
+      if (cyc.hnrHi !== null) hnrHis.push(cyc.hnrHi);
+
+      var midPowSum = 0, midCnt = 0;
+      for (var k = 0; k < cyc.hFreq.length; k++) {
+        var fk = cyc.hFreq[k];
+        if (fk >= 300 && fk <= 3000 && cyc.hCoh[k] > 0) {
+          midPowSum += 10 * Math.log10(cyc.hCoh[k] + 1e-24);
+          midCnt++;
         }
       }
-      if (hPowMid > 1e-16) {
-        midAperiodicRatios.push(clamp(nPowMid / (hPowMid + nPowMid), 0, 0.85));
-      }
-      if (refCnt < 2) return;
-      var refDb = refDbSum / refCnt;
+      if (midCnt < 2) return;
+      var refDb = midPowSum / midCnt;
+      var silScale = (cyc.M * cyc.M * 0.25) * (cyc.f0 / Math.max(20, silBinHz * 1.8));
 
-      // Interpolate clean noise spectral density onto 32-pt noiseEq grid (100..18000 Hz)
-      for (var ni = 0; ni < 32; ni++) {
-        var nhz = NSG.noiseEqHz(ni);
-        if (nhz < f.f0 * 0.85 || nhz > maxAnalyzeHz) continue;
-        var hFloat = nhz / f.f0 - 1.5;
-        var k0 = clamp(Math.floor(hFloat), 0, f.noiseDb.length - 1);
-        var k1 = Math.min(f.noiseDb.length - 1, k0 + 1);
-        var fr = clamp(hFloat - k0, 0, 1);
-        // Convert per-f0 slot noise dB to 100-Hz density dB (-10*log10(f0/100)) so pitch doesn't tilt noiseEq!
-        var densOffset = -10 * Math.log10(Math.max(50, f.f0) / 100);
-        var nVal = f.noiseDb[k0] * (1 - fr) + f.noiseDb[k1] * fr + densOffset;
-        var silIdx2 = clamp(Math.round(nhz / silBinHz), 0, silPow.length - 1);
-        var absNPow2 = Math.pow(10, (nVal - densOffset) / 10) * rms2;
-        var floorPow2 = silPow[silIdx2] * (f.f0 / Math.max(20, silBinHz * 2));
-        if (absNPow2 > floorPow2 * 2.5) {
-          noiseBins[ni].push(clamp(nVal - refDb, -62, 12));
+      for (var k2 = 0; k2 < cyc.hFreq.length; k2++) {
+        var hz = cyc.hFreq[k2], pC = cyc.hCoh[k2], pN = cyc.hNoi[k2];
+        var si = clamp(Math.round(hz / silBinHz), 0, silPow.length - 1);
+        var flr = silPow[si] * silScale;
+        if (pC + pN <= Math.max(flr * 3.5, 1e-18)) continue;
+
+        if (hasWide && hz >= 950) {
+          var ci = clamp(Math.round(Math.log(Math.max(1000, hz) / 1000) / Math.log(18) * 15), 0, 15);
+          var rawCoh = Math.sqrt(pC / Math.max(1e-24, pC + pN));
+          var keepFloor = hz < 3600 ? 0.93 : 0.34;
+          var mappedCoh = keepFloor + (1 - keepFloor) * rawCoh;
+          cohBins[ci].push(clamp(mappedCoh, keepFloor, 0.988));
+        }
+
+        if (hasWide && pN > flr * 1.5) {
+          var ni = clamp(Math.round(Math.log(clamp(hz, 100, 18000) / 100) / Math.log(180) * 31), 0, 31);
+          var densOffset = -10 * Math.log10(Math.max(50, cyc.f0) / 100);
+          var nDb = 10 * Math.log10(pN + 1e-24) + densOffset - refDb;
+          noiseBins[ni].push(clamp(nDb, -56, 8));
         }
       }
     });
 
-    // 1) Calibrated breathiness (0.010..0.30): directly proportional to wideband 1.1-6.8kHz aperiodic ratio!
-    if (midAperiodicRatios.length >= 4) {
-      var medAp = median(midAperiodicRatios);
-      var estBr = 0.011 + 0.56 * Math.pow(clamp(medAp, 0, 0.65), 0.78);
-      t.breath = +clamp(estBr, 0.010, 0.30).toFixed(3);
+    // 1) Initial breathiness seed from leakage-free cycle-synchronous hnrMid (refined closed-loop later!)
+    if (hnrMids.length >= 3) {
+      var medHnrMid = median(hnrMids);
+      var nRatio = Math.pow(10, -clamp(medHnrMid, -4, 28) / 10);
+      t.breath = +clamp(0.012 + 0.14 * Math.pow(nRatio / (1 + nRatio), 0.72), 0.010, 0.15).toFixed(3);
+    } else {
+      t.breath = 0.024;
     }
 
     if (!hasWide) return;
 
     // 2) 16-band hfCoherence (1..18 kHz)
     var coh = new Float64Array(16);
-    var lastValidCoh = 0.88;
+    var lastValidCoh = 0.95;
     for (var i = 0; i < 16; i++) {
+      var bandHz = NSG.hfCohHz(i);
       if (cohBins[i].length >= 3) {
         lastValidCoh = median(cohBins[i]);
         coh[i] = lastValidCoh;
       } else {
-        // Above effective voice bandwidth, taper gently
-        lastValidCoh = Math.max(0.18, lastValidCoh * 0.90);
+        lastValidCoh = bandHz < 3500 ? Math.max(0.91, lastValidCoh) : Math.max(0.45, lastValidCoh * 0.94);
         coh[i] = lastValidCoh;
       }
     }
     var cohSm = new Array(16);
     for (var j = 0; j < 16; j++) {
       var cL = coh[Math.max(0, j - 1)], cM = coh[j], cR = coh[Math.min(15, j + 1)];
-      cohSm[j] = +clamp(0.22 * cL + 0.56 * cM + 0.22 * cR, 0.08, 0.99).toFixed(3);
+      cohSm[j] = +clamp(0.25 * cL + 0.50 * cM + 0.25 * cR, j < 7 ? 0.86 : 0.32, 0.988).toFixed(3);
     }
     t.hfCoherence = cohSm;
 
-    // 3) 32-band noiseEq (100..18000 Hz, 0-dB anchored on 1..4 kHz mean!)
+    // 3) 32-band noiseEq (100..18000 Hz, 0-dB anchored on 1..4 kHz mean, conservative ±12 dB span!)
     var rawNoise = new Float64Array(32);
     var hasValidNoise = 0, firstN = -1, lastN = -1;
     for (var nb = 0; nb < 32; nb++) {
@@ -1568,17 +1710,20 @@
         if (noiseBins[nb2].length < 3) rawNoise[nb2] = rawNoise[nb2 - 1];
       }
       for (var nb3 = lastN + 1; nb3 < 32; nb3++) {
-        rawNoise[nb3] = rawNoise[nb3 - 1] - 2.2;
+        rawNoise[nb3] = rawNoise[nb3 - 1] - 1.8;
       }
       var nHz = Array.from({ length: 32 }, function (_, idx) { return NSG.noiseEqHz(idx); });
-      var smNoise = gaussSmoothLog(rawNoise, nHz, 0.38);
+      var smNoise = gaussSmoothLog(rawNoise, nHz, 0.48);
       var anchorSum = 0, anchorCnt = 0;
       for (var na = 0; na < 32; na++) {
         if (nHz[na] >= 1000 && nHz[na] <= 4000) { anchorSum += smNoise[na]; anchorCnt++; }
       }
       var anchorMean = anchorCnt > 0 ? anchorSum / anchorCnt : 0;
-      t.noiseEq = Array.from(smNoise, function (v) {
-        return +clamp(v - anchorMean, -32, 14).toFixed(2);
+      t.noiseEq = Array.from(smNoise, function (v, idx) {
+        var rel = (v - anchorMean) * 0.65;
+        // Prevent low-band aspiration boom (<1.2 kHz) from flooding HNR mid!
+        if (nHz[idx] < 1200) rel = clamp(rel, -12, 3.5);
+        return +clamp(rel, -24, 10).toFixed(2);
       });
     }
   }
@@ -1605,7 +1750,6 @@
       if (bins[j].length >= 4) {
         var med = median(bins[j]);
         var iqr = quantile(bins[j], 0.75) - quantile(bins[j], 0.25);
-        // Downweight high-variance vowel F1/F2 bands (350..2500 Hz) so vowel bleed cannot enter sourceEq!
         var isVowelBand = srcHz[j] >= 350 && srcHz[j] <= 2500;
         var varShrink = isVowelBand ? 0.30 / (1 + Math.pow(iqr / 5.5, 2)) : 0.55 / (1 + Math.pow(iqr / 8.0, 2));
         raw[j] = med * varShrink;
@@ -1617,21 +1761,21 @@
     });
   }
 
-  /* ---------- Closed-Loop Calibration Notes (Isolated with Rests to Prevent Cross-Note Coarticulation!) ---------- */
+  /* ---------- Closed-Loop Calibration Notes (Connected 280ms Legato Phrase — No Artificial Release Sighs!) ---------- */
   function calibration(train, labels) {
     var sorted = train.map(function (f, i) { return { frame: f, phone: labels[i] }; })
       .sort(function (a, b) { return a.frame.f0 - b.frame.f0; });
     var count = Math.min(28, sorted.length), target = [], synth = [], notes = [];
-    // Tempo 120 BPM -> 1 beat = 0.50s. Note dur = 0.50 beat (0.25s), spacing = 0.68 beat (0.34s, 90ms rest gap!)
+    // Tempo 120 BPM -> 1 beat = 0.50s. Connected 0.56-beat (0.28s) legato notes -> steady center at +0.16s!
     for (var i = 0; i < count; i++) {
       var item = sorted[Math.floor((i + 0.5) * sorted.length / count)], f = item.frame;
       var pitch = 69 + 12 * Math.log2(f.f0 / 440);
       notes.push({
-        id: 'cal' + i, start: +(i * 0.68).toFixed(4), dur: 0.50, pitch: pitch,
-        lyric: item.phone, phones: [item.phone], vel: 96, vibrato: { enabled: false }
+        id: 'cal' + i, start: +(i * 0.56).toFixed(4), dur: 0.56, pitch: pitch,
+        lyric: item.phone, phones: [item.phone], vel: 92, vibrato: { enabled: false }
       });
       target.push({ center: f.time, f0: f.f0, rms: f.rms });
-      synth.push({ center: +(i * 0.34 + 0.135).toFixed(4), f0: f.f0 });
+      synth.push({ center: +(i * 0.28 + 0.16).toFixed(4), f0: f.f0 });
     }
     return {
       score: { tempo: 120, tempos: [{ beat: 0, bpm: 120 }], lang: 'zh', tracks: [{ id: 'v', type: 'vocal', lang: 'zh', notes: notes }] },
@@ -1639,7 +1783,167 @@
     };
   }
 
-  /* ---------- True-Envelope / Gaussian-Smoothed Calibration Spectrum with SNR Tracking ---------- */
+  /* ---------- Closed-Loop Harmonic Source, HNR Breath & LTAS-Consistent EQ Calibration ---------- */
+  function extractWindowHarmonics(pcm, rate, windows) {
+    var size = rate > 24000 ? 4096 : 2048, binHz = rate / size, half = size >> 1;
+    var bh = getBlackmanHarris(rate > 24000 ? 2048 : 1024), wLen = bh.w.length;
+    var re = new Float64Array(size), im = new Float64Array(size);
+    var mag = new Float64Array(half + 1);
+    var norm = 2 / bh.sum;
+    return windows.map(function (fr) {
+      var loc = refineCyclePeriod(pcm, rate, fr.center * rate, fr.f0);
+      var f0 = loc.clarity >= 0.45 ? loc.f0 : fr.f0;
+      var start = Math.round(fr.center * rate) - (wLen >> 1);
+      if (start < 0 || start + wLen > pcm.length) return null;
+      re.fill(0); im.fill(0);
+      for (var i = 0; i < wLen; i++) re[i] = pcm[start + i] * bh.w[i];
+      NSG.fft(re, im);
+      for (var k = 0; k <= half; k++) mag[k] = Math.hypot(re[k], im[k]) * norm;
+      var maxH = Math.min(80, Math.floor(Math.min(5000, rate * 0.46) / f0));
+      if (maxH < 3) return null;
+      var rad = Math.max(1, Math.min(6, Math.floor(0.28 * f0 / binHz)));
+      var hDb = new Float64Array(maxH);
+      var sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (var h = 1; h <= maxH; h++) {
+        var b0 = Math.round(h * f0 / binHz);
+        var bestB = clamp(b0, 1, half - 1), bestM = -1;
+        for (var b = Math.max(1, b0 - rad); b <= Math.min(half - 1, b0 + rad); b++) {
+          if (mag[b] > bestM) { bestM = mag[b]; bestB = b; }
+        }
+        var y0 = 20 * Math.log10(mag[bestB - 1] + 1e-12);
+        var y1 = 20 * Math.log10(mag[bestB] + 1e-12);
+        var y2 = 20 * Math.log10(mag[bestB + 1] + 1e-12);
+        var den = y0 - 2 * y1 + y2;
+        var pkDb = y1;
+        if (den < -1e-6) {
+          var del = clamp(0.5 * (y0 - y2) / den, -0.5, 0.5);
+          pkDb = y1 - 0.25 * (y0 - y2) * del;
+        }
+        hDb[h - 1] = pkDb;
+        var lx = h <= 128 ? LOG2_H[h] : Math.log2(h);
+        sw += 1; sx += lx; sy += pkDb; sxx += lx * lx; sxy += lx * pkDb;
+      }
+      var mx = sx / sw, my = sy / sw, vx = sxx - sw * mx * mx;
+      var slope = vx > 1e-6 ? (sxy - sw * mx * my) / vx : -12;
+      return { f0: f0, hDb: hDb, slope: slope };
+    });
+  }
+
+  function calibrateSlopeAndBreathClosedLoop(t, cal, workPcm, workRate, silenceInfo, hnrWindows) {
+    var hd = workRate >= 32000;
+    var savedVoc = t.vocalEq, savedMb = t.modeBOutEq, savedOut = t.outEq, savedBr = t.breath;
+    delete t.vocalEq; delete t.modeBOutEq; delete t.outEq;
+
+    // 1) Closed-loop k>16 tail continuation trim ONLY (never overwrite t.tiltDb after t.harm[0..15] is decomposed!)
+    t.breath = 0.008;
+    var origHarms = extractWindowHarmonics(workPcm, workRate, cal.target);
+    var resS = NSG.DSP.render(cal.score, t, { hd: hd, autoExpress: false });
+    var synHarms = extractWindowHarmonics(resS.pcm, resS.sr, cal.synth);
+    var slopeDiffs = [];
+    for (var i = 0; i < origHarms.length; i++) {
+      var oH = origHarms[i], sH = synHarms[i];
+      if (oH && sH && oH.hDb.length >= 18) slopeDiffs.push(sH.slope - oH.slope);
+    }
+    if (slopeDiffs.length >= 4) {
+      var medSlopeErr = median(slopeDiffs);
+      if (Math.abs(medSlopeErr) > 1.0) {
+        t.harmTailDb = +clamp((t.harmTailDb === undefined ? -12 : t.harmTailDb) - 0.65 * medSlopeErr, -25, -8.5).toFixed(1);
+      }
+    }
+    t.breath = savedBr;
+
+    // 2) Calibrated vocal breathiness & HF coherence across representative song-wide voiced windows
+    var origMidList = [], origHiList = [];
+    var hnrTargets = (hnrWindows && hnrWindows.length >= 6) ? hnrWindows : cal.target;
+    hnrTargets.forEach(function (w) {
+      var c = measureFrameCycleHnr(workPcm, workRate, w.center, w.f0, silenceInfo);
+      if (c) {
+        if (c.hnrMid !== null) origMidList.push(c.hnrMid);
+        if (c.hnrHi !== null) origHiList.push(c.hnrHi);
+      }
+    });
+    if (origMidList.length >= 4) {
+      var tgtMid = median(origMidList);
+      var tgtHi = origHiList.length >= 4 ? median(origHiList) : null;
+      // Keep t.breath restrained [0.010, 0.034] so 16k Normal stays crisp while 48k HNR is shaped by hfCoherence!
+      var estBreath = 0.010 + 0.026 * Math.pow(clamp((15.5 - tgtMid) / 16.5, 0, 1.15), 1.35);
+      t.breath = +clamp(estBreath, 0.010, 0.034).toFixed(3);
+      if (hd && Array.isArray(t.hfCoherence) && tgtHi !== null) {
+        var savedVib = t.vib ? t.vib.depth : 0;
+        if (t.vib) t.vib.depth = 0;
+        var resB = NSG.DSP.render(cal.score, t, { hd: hd });
+        if (t.vib) t.vib.depth = savedVib;
+        var synHiList = [];
+        cal.synth.forEach(function (w) {
+          var cs = measureFrameCycleHnr(resB.pcm, resB.sr, w.center, w.f0, null);
+          if (cs && cs.hnrHi !== null) synHiList.push(cs.hnrHi);
+        });
+        if (synHiList.length >= 4) {
+          var errHi = (median(synHiList) - 0.8) - tgtHi;
+          var cohTgt = clamp(1 / Math.sqrt(1 + 3.2 * Math.pow(10, -clamp(tgtHi, -6, 24) / 10)), 0.18, 0.96);
+          if (errHi < -1.5) {
+            var lift = clamp((-errHi - 1.0) / 8.5, 0.12, 0.60);
+            t.hfCoherence = t.hfCoherence.map(function (c, idx) {
+              return +clamp(c + lift * ((idx < 6 ? 0.98 : Math.max(c, cohTgt)) - c), 0.22, 0.988).toFixed(3);
+            });
+          } else if (errHi > 0.5) {
+            var blendDown = clamp((errHi - 0.2) / 3.4, 0.42, 0.94);
+            t.hfCoherence = t.hfCoherence.map(function (c, idx) {
+              if (idx < 6) return c;
+              var wBand = idx === 6 ? 0.60 : 1.0;
+              return +clamp(c + blendDown * wBand * (Math.min(c, cohTgt) - c), 0.18, 0.985).toFixed(3);
+            });
+          }
+        }
+      }
+    }
+
+    if (savedVoc) t.vocalEq = savedVoc;
+    if (savedMb) t.modeBOutEq = savedMb;
+    if (savedOut) t.outEq = savedOut;
+  }
+
+  /* Post-EQ closed-loop H1-H2 / H1-H3 trim (renders with Studio humanize active & vib=0 so baseRd + vocalEq are matched 1:1!) */
+  function calibrateLowHarmonicsPostEq(t, cal, workPcm, workRate) {
+    var hd = workRate >= 32000;
+    var savedVibDepth = t.vib ? t.vib.depth : 0;
+    if (t.vib) t.vib.depth = 0;
+    try {
+      var origHarms = extractWindowHarmonics(workPcm, workRate, cal.target);
+      var res = NSG.DSP.render(cal.score, t, { hd: hd });
+      var synHarms = extractWindowHarmonics(res.pcm, res.sr, cal.synth);
+      var dH2 = [], dH3 = [];
+      for (var i = 0; i < origHarms.length; i++) {
+        var oH = origHarms[i], sH = synHarms[i];
+        if (!oH || !sH) continue;
+        var damp = oH.f0 > 340 ? 0.80 : 0.82;
+        if (oH.hDb.length >= 2 && sH.hDb.length >= 2) {
+          dH2.push(((sH.hDb[0] - sH.hDb[1]) - (oH.hDb[0] - oH.hDb[1])) * damp);
+        }
+        if (oH.hDb.length >= 3 && sH.hDb.length >= 3) {
+          dH3.push(((sH.hDb[0] - sH.hDb[2]) - (oH.hDb[0] - oH.hDb[2])) * (damp * 0.85));
+        }
+      }
+      if (dH2.length >= 4) {
+        var sopranoComp = 3.0 * clamp(((t.refF0 || 220) - 392) / 35, 0, 1);
+        t.harm[1] = +clamp(Math.round((t.harm[1] + clamp(median(dH2) + sopranoComp, -7.5, 7.5)) * 10) / 10, -34, 2);
+      }
+      if (dH3.length >= 4) {
+        t.harm[2] = +clamp(Math.round((t.harm[2] + clamp(median(dH3), -6.5, 6.5)) * 10) / 10, -42, 2);
+      }
+    } finally {
+      if (t.vib) t.vib.depth = savedVibDepth;
+    }
+  }
+
+  function trimmedPowerMeanDb(dbArr) {
+    if (!dbArr || !dbArr.length) return -64;
+    var med = median(dbArr), cap = med + 18.0;
+    var sumP = 0;
+    for (var i = 0; i < dbArr.length; i++) sumP += Math.pow(10, Math.min(dbArr[i], cap) * 0.1);
+    return 10 * Math.log10(Math.max(1e-24, sumP / dbArr.length));
+  }
+
   function calibrationSpectrum(pcm, rate, windows, centers, silenceInfo) {
     var size = rate > 24000 ? 4096 : 1024, binHz = rate / size, half = size >> 1;
     var bh = getBlackmanHarris(rate > 24000 ? 2048 : 1024), wLen = bh.w.length;
@@ -1650,6 +1954,7 @@
     var normCoh2 = 2 / (bh.sum * bh.sum);
     var silPow = silenceInfo ? silenceInfo.silencePow : null;
     var silBinHz = silenceInfo ? silenceInfo.binHz : binHz;
+    var b50 = Math.max(1, Math.ceil(50 / binHz)), b5000 = Math.min(half, Math.floor(5000 / binHz));
 
     windows.forEach(function (fr) {
       var start = Math.round(fr.center * rate) - (wLen >> 1);
@@ -1658,21 +1963,25 @@
       for (var i = 0; i < wLen; i++) re[i] = pcm[start + i] * bh.w[i];
       NSG.fft(re, im);
 
-      var pow = new Float64Array(half + 1), harm = 0, gap = 0;
+      var pow = new Float64Array(half + 1), harm = 0, gap = 0, pRef5k = 0;
       for (var k = 1; k <= half; k++) {
         var p = (re[k] * re[k] + im[k] * im[k]) * normCoh2;
         pow[k] = p;
+        if (k >= b50 && k <= b5000) pRef5k += p;
         if (rate === SR && k * binHz >= 700 && k * binHz <= 3500) {
           var order = k * binHz / fr.f0, dist = Math.abs(order - Math.round(order));
           if (dist < 0.18) harm += p;
           else if (dist > 0.32) gap += p;
         }
       }
+      if (pRef5k <= 1e-20) return;
       if (harm > 0 && gap > 0) noise.push(10 * Math.log10(gap / harm));
 
-      // Pitch-bridging Gaussian kernel (eliminates harmonic comb ripple at high F0!)
+      // Hybrid midrange dB + 50..5000 Hz power reference: immune to single-H1 dominance on sopranos (08nverq)!
+      var refPowDb = 10 * Math.log10(pRef5k / Math.max(1, b5000 - b50 + 1));
       var rawDb = new Float64Array(centers.length);
       var rawSnr = new Float64Array(centers.length);
+      var midDbSum = 0, midDbCnt = 0;
       for (var b = 0; b < centers.length; b++) {
         var hz = centers[b];
         var halfBw = Math.max(hz * 0.105, fr.f0 * 0.68);
@@ -1693,17 +2002,14 @@
         var fPow = (silPow && den > 0) ? fNum / den : 0;
         rawDb[b] = 10 * Math.log10(Math.max(1e-30, bPow));
         rawSnr[b] = fPow > 1e-30 ? 10 * Math.log10(Math.max(1e-30, bPow) / fPow) : 40;
+        if (hz >= 300 && hz <= 3000) { midDbSum += rawDb[b]; midDbCnt++; }
       }
+      var refDb = refPowDb;
 
-      var ref = 0, nRef = 0;
-      for (var rIdx = 0; rIdx < centers.length; rIdx++) {
-        if (centers[rIdx] >= 300 && centers[rIdx] <= 3000) { ref += rawDb[rIdx]; nRef++; }
-      }
-      ref /= Math.max(1, nRef);
       for (var b2 = 0; b2 < centers.length; b2++) {
         var chz = centers[b2];
-        if (chz >= fr.f0 * 0.78 && chz <= rate * 0.475) {
-          bands[b2].push(Math.max(-64, rawDb[b2] - ref));
+        if (chz >= fr.f0 * 0.80 && chz <= rate * 0.48) {
+          bands[b2].push(Math.max(-68, rawDb[b2] - refDb));
           snrBands[b2].push(rawSnr[b2]);
         }
       }
@@ -1711,12 +2017,20 @@
     return { bands: bands, snrBands: snrBands, noise: noise.length ? median(noise) : null };
   }
 
-  /* ---------- Vowel-Decoupled & SNR-Gated Closed-Loop EQ Calibration ---------- */
+  /* ---------- Vowel-Decoupled & LTAS-Consistent Closed-Loop EQ Calibration ---------- */
   function calibrateEq(t, cal, pcm, rate, hd, silenceInfo, vowelDiversity) {
     var count = hd ? 64 : NSG.OUT_EQ.n;
     var centers = Array.from({ length: count }, function (_, i) {
       return hd ? NSG.vocalEqHz(i) : NSG.outEqHz(i);
     });
+    // Isolate 16k outEq calibration from 48k vocalEq/modeBOutEq!
+    var stashedVocalEq = !hd ? t.vocalEq : null;
+    var stashedModeBEq = !hd ? t.modeBOutEq : null;
+    if (!hd) {
+      delete t.vocalEq;
+      delete t.modeBOutEq;
+    }
+
     var target = calibrationSpectrum(pcm, rate, cal.target, centers, silenceInfo);
     function measure() {
       var result = NSG.DSP.render(cal.score, t, { hd: hd, autoExpress: false });
@@ -1731,40 +2045,45 @@
       var upperLevels = [];
       centers.forEach(function (hz, i) {
         if (hz < 6000 || hz > Math.min(rate * 0.42, 13500) || target.bands[i].length < 3) return;
-        var medTgt = median(target.bands[i]);
+        var tgtLvl = trimmedPowerMeanDb(target.bands[i]);
         var medSnr = target.snrBands[i].length ? median(target.snrBands[i]) : 20;
-        if (medTgt > -44 && medSnr > 6) {
-          upperLevels.push(medTgt - median(refMeas.bands[i]));
+        if (tgtLvl > -46 && medSnr > 5.5) {
+          upperLevels.push(tgtLvl - trimmedPowerMeanDb(refMeas.bands[i]));
         }
       });
       if (upperLevels.length >= 3) {
         t.modeBHigh = +clamp(0.32 * Math.pow(10, median(upperLevels) / 22), 0.08, 0.72).toFixed(3);
       } else {
-        // Bandlimited source (<6 kHz): restrain synthetic upper harmonics so resynthesis matches dark character cleanly
-        t.modeBHigh = 0.12;
+        t.modeBHigh = 0.14;
       }
     }
 
     var eq = centers.map(function () { return 0; });
     var best = eq.slice(), bestError = Infinity, firstError = 0;
-    var maxPass = hd ? 5 : 4;
-    var eqMin = hd ? (t.modeBHigh <= 0.16 ? -20 : -28) : -30, eqMax = hd ? 15 : 16;
+    var maxPass = hd ? 7 : 6;
+    var eqMin = hd ? -35 : -39, eqMax = hd ? 15 : 16;
 
-    // Precompute per-band SNR & bandlimit confidence from target recording
-    var bandGate = centers.map(function (hz, i) {
+    // Positive-boost SNR & Nyquist fade gate (keeps 16k & 48k responsive across 2.5-12kHz LTAS!)
+    var boostGate = centers.map(function (hz, i) {
       if (target.bands[i].length < 2) return 0;
-      var medLvl = median(target.bands[i]);
+      if (!hd && hz > 7580) return 0;
+      var pLvl = trimmedPowerMeanDb(target.bands[i]);
       var medSnr = target.snrBands[i].length ? median(target.snrBands[i]) : 25;
-      var snrW = clamp((medSnr - 4.5) / 10, 0, 1);
-      // Do not boost dead/bandlimited bins below -44 dB rel midrange!
-      var lvlW = clamp((medLvl + 46) / 14, 0, 1);
-      var hfTap = (hd && hz > 14000) ? clamp(1 - (hz - 14000) / 6500, 0.12, 1) : 1;
-      return snrW * (0.25 + 0.75 * lvlW) * hfTap;
+      var snrW = clamp((medSnr - 3.0) / 7.5, 0, 1);
+      if (!hd) {
+        var lvlW16 = clamp((pLvl + 56) / 11, 0, 1);
+        var tap16 = hz > 7200 ? clamp(1 - (hz - 7200) / 550, 0.25, 1) : 1;
+        return snrW * (0.55 + 0.45 * lvlW16) * tap16;
+      }
+      var lvlFloor = hz <= 5200 ? -55 : -51;
+      var lvlW = clamp((pLvl - lvlFloor) / 11, 0, 1);
+      var hfTap = hz > 13500 ? clamp(1 - (hz - 13500) / 7000, 0.12, 1) : 1;
+      return snrW * (hz <= 5200 ? (0.45 + 0.55 * lvlW) : lvlW) * hfTap;
     });
 
     for (var pass = 0; pass < maxPass; pass++) {
       if (hd) { t.vocalEq = eq; t.modeBOutEq = eq; }
-      else { delete t.vocalEq; t.outEq = eq; }
+      else { t.outEq = eq; }
 
       var have = measure(), total = 0, used = 0;
       var rawRes = new Float64Array(count);
@@ -1772,25 +2091,28 @@
       var iqrArr = new Float64Array(count);
 
       for (var i = 0; i < count; i++) {
+        if (!hd && centers[i] > 7550) continue;
         var a = target.bands[i], b = have.bands[i];
         if (a.length < 2 || a.length !== b.length) continue;
         var diffs = a.map(function (v, j) { return v - b[j]; });
         var mid = median(diffs), sum = 0;
-        for (var j = 0; j < diffs.length; j++) sum += clamp(diffs[j] - mid, -8, 8);
-        var d = mid + sum / diffs.length;
+        for (var j = 0; j < diffs.length; j++) sum += clamp(diffs[j] - mid, -8.5, 8.5);
+        var dMed = mid + sum / diffs.length;
+        var dPow = trimmedPowerMeanDb(a) - trimmedPowerMeanDb(b);
+        var wPow = centers[i] >= 4800 ? 0.65 : (centers[i] >= 2500 ? 0.42 : 0.20);
+        var d = wPow * dPow + (1 - wPow) * dMed;
         iqrArr[i] = quantile(diffs, 0.75) - quantile(diffs, 0.25);
 
-        // Prevent positive EQ boost on ultrasonic / bandlimited noise floor!
-        var medTgtLvl = median(a);
-        if (d > 0 && (medTgtLvl < -40 || bandGate[i] < 0.35)) {
-          d *= clamp((medTgtLvl + 46) / 10, 0, 1) * bandGate[i];
+        if (d > 0) {
+          d *= boostGate[i];
         } else {
-          d *= (0.35 + 0.65 * bandGate[i]);
+          var cutTap = (hd && centers[i] > 15000) ? clamp(1 - (centers[i] - 15000) / 7000, 0.35, 1) : 1;
+          d *= cutTap;
         }
 
         rawRes[i] = d;
         validMask[i] = 1;
-        if (!hd || centers[i] <= 13500) { total += d * d; used++; }
+        if (hd ? centers[i] <= 13500 : centers[i] <= 7450) { total += d * d; used++; }
       }
 
       var error = Math.sqrt(total / Math.max(1, used));
@@ -1803,68 +2125,57 @@
         if (validMask[vi]) { if (firstValid < 0) firstValid = vi; lastValid = vi; }
       }
       if (firstValid < 0) break;
-      for (var fillL = 0; fillL < firstValid; fillL++) rawRes[fillL] = rawRes[firstValid] * 0.75;
+      for (var fillL = 0; fillL < firstValid; fillL++) {
+        rawRes[fillL] = rawRes[firstValid] * (rawRes[firstValid] < 0 ? 1.0 : Math.pow(centers[fillL] / centers[firstValid], 0.85));
+      }
       for (var fillM = firstValid + 1; fillM <= lastValid; fillM++) {
         if (!validMask[fillM]) rawRes[fillM] = rawRes[fillM - 1];
       }
-      for (var fillR = lastValid + 1; fillR < count; fillR++) rawRes[fillR] = rawRes[fillR - 1] * 0.85;
+      for (var fillR = lastValid + 1; fillR < count; fillR++) {
+        rawRes[fillR] = (!hd ? Math.min(0, rawRes[fillR - 1]) : rawRes[fillR - 1]) * 0.85;
+      }
 
-      // Decompose cumulative EQ candidate into Broadband (>=1.5 oct FWHM) + Fine Detail (~0.35 oct)
-      // Suppress fine detail inside the 320..2650 Hz vowel F1/F2 articulation band so NO single vowel peak bleeds into static EQ!
+      // Inside 240..2400 Hz (wVowelZone > 0), damp narrowband vowel ripples on candEq;
+      // Outside 240..2400 Hz (>2.4kHz singer's formant, piriform cliff & air), accumulate incremental smRes without leaky-integrator bias!
+      var smRes = gaussSmoothLog(rawRes, centers, 0.09);
       var candEq = new Float64Array(count);
-      for (var ci = 0; ci < count; ci++) candEq[ci] = eq[ci] + clamp(rawRes[ci] * 0.72, -10, 10);
+      for (var ci = 0; ci < count; ci++) candEq[ci] = eq[ci] + clamp(smRes[ci] * 0.84, -18, 13);
 
-      var broadEq = gaussSmoothLog(candEq, centers, 0.82);
-      var fineEq = gaussSmoothLog(candEq, centers, 0.17);
-      var divFactor = clamp(((vowelDiversity || 5) - 2) / 6, 0.15, 1.0);
+      var broadEq = gaussSmoothLog(candEq, centers, 0.44);
+      var fineEq = gaussSmoothLog(candEq, centers, 0.11);
+      var divFactor = clamp(((vowelDiversity || 5) - 2) / 6, 0.22, 1.0);
 
       var nextEq = new Array(count);
       for (var k = 0; k < count; k++) {
         var hzK = centers[k];
-        var detail = fineEq[k] - broadEq[k];
-        // Smooth cosine notch on detail weight across 260..2850 Hz vowel articulation zone
         var wVowelZone = 0;
-        if (hzK > 240 && hzK < 3100) {
-          if (hzK < 400) {
-            var uIn = (hzK - 240) / 160;
+        if (hzK > 240 && hzK < 2400) {
+          if (hzK < 350) {
+            var uIn = (hzK - 240) / 110;
             wVowelZone = uIn * uIn * (3 - 2 * uIn);
-          } else if (hzK <= 2450) {
+          } else if (hzK <= 1900) {
             wVowelZone = 1;
           } else {
-            var uOut = (3100 - hzK) / 650;
+            var uOut = (2400 - hzK) / 500;
             wVowelZone = uOut * uOut * (3 - 2 * uOut);
           }
         }
-        var varDamp = 1 / (1 + Math.pow(iqrArr[k] / 6.5, 2));
-        var detailKeep = (1 - wVowelZone) * 0.88 + wVowelZone * (0.14 * divFactor * varDamp);
-        var val = broadEq[k] + detail * detailKeep;
-        nextEq[k] = +clamp(val, eqMin, eqMax).toFixed(2);
-      }
-
-      // Cap 350..2600 Hz vowel-band peak-to-valley swing to <= 4.8 dB to guarantee crisp /a,i,u,e,o/ intelligibility!
-      var vSum = 0, vCnt = 0, vMin = Infinity, vMax = -Infinity;
-      for (var vk = 0; vk < count; vk++) {
-        if (centers[vk] >= 350 && centers[vk] <= 2600) {
-          vSum += nextEq[vk]; vCnt++;
-          if (nextEq[vk] < vMin) vMin = nextEq[vk];
-          if (nextEq[vk] > vMax) vMax = nextEq[vk];
-        }
-      }
-      if (vCnt > 0 && (vMax - vMin) > 4.6) {
-        var vMean = vSum / vCnt, shrinkV = 4.6 / (vMax - vMin);
-        for (var vk2 = 0; vk2 < count; vk2++) {
-          var vHz = centers[vk2];
-          if (vHz > 260 && vHz < 3100) {
-            var blendV = vHz < 350 ? (vHz - 260) / 90 : (vHz > 2600 ? (3100 - vHz) / 500 : 1);
-            var compressed = vMean + (nextEq[vk2] - vMean) * shrinkV;
-            nextEq[vk2] = +(nextEq[vk2] + (compressed - nextEq[vk2]) * blendV).toFixed(2);
-          }
+        if (wVowelZone > 0.005) {
+          var detail = fineEq[k] - broadEq[k];
+          var varDamp = 1 / (1 + Math.pow(iqrArr[k] / 7.5, 2));
+          var detailKeep = 0.28 * divFactor * varDamp;
+          var keptDetail = clamp(detail * detailKeep, -2.5, 2.5);
+          var vowelSafeEq = broadEq[k] + keptDetail;
+          nextEq[k] = +clamp(candEq[k] * (1 - wVowelZone) + vowelSafeEq * wVowelZone, eqMin, eqMax).toFixed(2);
+        } else {
+          nextEq[k] = +clamp(candEq[k], eqMin, eqMax).toFixed(2);
         }
       }
 
-      // Smooth adjacent step limit (<= 3.8 dB per bin, zero sawtooth ringing)
+      // Smooth adjacent step limit: <= 4.2 dB below 2500 Hz, <= 8.0 dB above 2500 Hz
       for (var sIdx = 1; sIdx < count; sIdx++) {
-        nextEq[sIdx] = +clamp(nextEq[sIdx], nextEq[sIdx - 1] - 3.8, nextEq[sIdx - 1] + 3.8).toFixed(2);
+        var maxStep = centers[sIdx] > 2500 ? 8.0 : 4.2;
+        nextEq[sIdx] = +clamp(nextEq[sIdx], nextEq[sIdx - 1] - maxStep, nextEq[sIdx - 1] + maxStep).toFixed(2);
       }
       eq = nextEq;
     }
@@ -1874,6 +2185,8 @@
       t.modeBOutEq = best.slice();
     } else {
       t.outEq = best;
+      if (stashedVocalEq) t.vocalEq = stashedVocalEq;
+      if (stashedModeBEq) t.modeBOutEq = stashedModeBEq;
     }
     return { before: +firstError.toFixed(2), after: +bestError.toFixed(2), noise: target.noise };
   }
@@ -2134,22 +2447,23 @@
     return bands.map(function (p) { return p.length >= 3 ? median(p) : 0; });
   }
 
-  function fitEffortProfile(pcm, rate, frames, timbre) {
+  function fitEffortProfile(pcm, rate, frames, labels, timbre) {
     var groups = new Map(), soft = [], strong = [];
     var noiseFloor = effortNoiseFloor(pcm, rate, median(frames.map(function (f) { return f.rms; })));
-    frames.forEach(function (f) {
-      if (f.clarity < 0.82 || f.glide > 0.035) return;
-      // Group into 4-semitone pitch register bands so natural singing phrases have ample soft vs loud contrast
-      var regKey = Math.round(12 * Math.log2(f.f0 / 220) / 4);
+    frames.forEach(function (f, i) {
+      if (f.clarity < 0.84 || f.glide > 0.025) return;
+      // Group within the same vowel & 2-semitone pitch band so /a/ vs /u/ loudness never masquerades as vocal effort!
+      var vKey = (labels && labels[i]) ? labels[i] : 'v';
+      var regKey = vKey + '@' + Math.round(12 * Math.log2(f.f0 / 220) / 2);
       if (!groups.has(regKey)) groups.set(regKey, []);
       groups.get(regKey).push(f);
     });
     groups.forEach(function (group) {
-      if (group.length < 6) return;
-      var n = Math.max(2, Math.floor(group.length * 0.28));
+      var n = Math.floor(group.length / 3);
+      if (n < 2) return;
       group.sort(function (a, b) { return a.rms - b.rms; });
       var low = group.slice(0, n), high = group.slice(-n);
-      if (median(high.map(function (x) { return x.rms; })) < median(low.map(function (x) { return x.rms; })) * 1.42) return;
+      if (high[0].rms < low[n - 1].rms * 1.55) return;
       [low, high].forEach(function (list, i) {
         list.forEach(function (f) {
           var measured = measureEffortWindow(pcm, rate, f, noiseFloor);
@@ -2160,7 +2474,7 @@
     var profile = NSG.defaultEffortProfile.slice(), usable = false;
     for (var b = 0; b < 4; b++) {
       var pair = [soft, strong].map(function (rows) { return rows.map(function (r) { return r[b]; }).filter(Number.isFinite); });
-      if (pair[0].length < 2 || pair[1].length < 2) continue;
+      if (pair[0].length < 3 || pair[1].length < 3) continue;
       pair.forEach(function (values, i) { profile[i * 4 + b] = +clamp(median(values), 0, 1).toFixed(3); });
       usable = true;
     }
@@ -2169,6 +2483,9 @@
 
   /* ---------- Nasality & Consonant Fricative Softness ---------- */
   function fitConsonants(pcm16, t, cal) {
+    var savedVoc = t.vocalEq, savedMb = t.modeBOutEq;
+    delete t.vocalEq; delete t.modeBOutEq;
+    try {
     var nasalScore = NSG.cloneTimbre(cal.score), notes = nasalScore.tracks[0].notes;
     var colors = [500, 680, 850, 1050, 1350, 1700, 2150, 2700, 3400];
     var nasalIds = [];
@@ -2272,6 +2589,10 @@
       if (loss < bestError) { bestError = loss; bestSoft = softness; }
     });
     t.consonantSoftness = bestSoft;
+    } finally {
+      if (savedVoc) t.vocalEq = savedVoc;
+      if (savedMb) t.modeBOutEq = savedMb;
+    }
   }
 
   /* ==========================================================================
@@ -2308,8 +2629,8 @@
 
       var t = NSG.defaultTimbre();
       t.height = 170;
-      t.fidelity = 1;
-      t.breath = 0.025;
+      t.fidelity = 0.58;
+      t.breath = 0.018;
       t.nasal = 0.04;
       t.consonantSoftness = 0.20;
       t.articMorph = 0.62;
@@ -2317,9 +2638,10 @@
 
       var baseline = matchFrames(held, t).error;
       var medF0 = median(frames.map(function (f) { return f.f0; }));
-      var p85F0 = quantile(frames.map(function (f) { return f.f0; }), 0.85);
-      // Enable pitch-dependent F1 jaw opening on high-voice clips so high-F0 vowels match dsp.js synthesis
-      t.highVowelOpening = p85F0 > 310 ? +clamp(0.32 + (p85F0 - 310) / 900, 0.32, 0.56).toFixed(2) : 0.35;
+      // Balanced fidelity=0.66..0.76: activates all v2 wideband/16k paths while retaining natural glottal & Hawks-Miller cushion
+      t.fidelity = +clamp(0.64 + 0.14 * clamp((medF0 - 235) / 140, 0, 1), 0.64, 0.78).toFixed(2);
+      // Keep highVowelOpening=0 on extracted v2 timbres so soprano F1 never shifts unmodeled onto H1
+      t.highVowelOpening = 0;
 
       // Stage A: Detilted Vocal Tract Scale, Dispersion & Higher Formants (with physical regularization!)
       var scalePrior = tractScalePrior(train);
@@ -2342,11 +2664,11 @@
       var nomHi = [3450, 4350, 5250];
       var baseTractSpecs = [
         ['fScale', 0.04, 0.76, 1.31],
-        ['warp', 0.03, -0.15, 0.15],
-        ['hiShift', 0.035, 0.91, 1.13],
-        ['h0', 120, 3050, 3850],
-        ['h1', 140, 3900, 4850],
-        ['h2', 160, 4800, 5950]
+        ['warp', 0.03, -0.06, 0.14],
+        ['hiShift', 0.035, 0.95, 1.12],
+        ['h0', 120, 3150, 3850],
+        ['h1', 140, 4050, 4850],
+        ['h2', 160, 4950, 5950]
       ];
       function tractRegPenalty(tb) {
         return priorWeight * Math.pow((tb.fScale - scalePrior) / 0.13, 2) +
@@ -2405,8 +2727,8 @@
       fitBandwidthByProminence(train, t, labelsB);
       fitGlottalSource(train, t, labelsB);
 
-      // Stage C: Wideband Coherence & Noise Spectrum (after glottal tilt/harmonics so hfCoherence doesn't mask tilt!)
-      fitWidebandCoherenceAndNoise(frames, silenceInfo, workRate, t);
+      // Stage C: Leakage-Free Cycle-Synchronous Coherence & Noise Spectrum
+      fitWidebandCoherenceAndNoise(workPcm, frames, silenceInfo, workRate, t);
 
       // Stage D: Dynamic Formant Peak Trim formantGainDb[0..3] + Joint Tract/Source Refinement
       fitFormantGainDb(train, t);
@@ -2414,11 +2736,11 @@
       var anchorScale = t.fScale, anchorBw = t.bwScale;
       var fullSpecs = [
         ['fScale', 0.02, clamp(anchorScale - 0.05, 0.76, 1.31), clamp(anchorScale + 0.05, 0.76, 1.31)],
-        ['warp', 0.02, -0.15, 0.15],
-        ['glottalTiltDbOct', 0.8, -14, 9],
-        ['glottal', 0.16, 0, 1],
-        ['bwScale', 0.06, clamp(anchorBw * 0.88, 0.74, 1.32), clamp(anchorBw * 1.12, 0.78, 1.36)],
-        ['hiShift', 0.025, 0.91, 1.13]
+        ['warp', 0.02, -0.06, 0.14],
+        ['tiltDb', 0.8, -8.5, 7.5],
+        ['glottalTiltDbOct', 0.4, -2.5, 2.5],
+        ['bwScale', 0.06, clamp(anchorBw * 0.88, 0.85, 1.32), clamp(anchorBw * 1.12, 0.88, 1.36)],
+        ['hiShift', 0.025, 0.95, 1.12]
       ];
       for (var passD = 0; passD < 3; passD++) {
         var labelsD = matchFrames(train, t).labels;
@@ -2483,10 +2805,10 @@
       // Stage E: Smooth Speaker Source Residual (sourceEq), Pitch/Amplitude Texture, Effort & Vowel-Decoupled vocalEq
       t.sourceEq = computeSourceEq(train, t);
       fitPitchTexture(workPcm, workRate, t);
-      fitEffortProfile(workPcm, workRate, frames, t);
+      var finalMatch = matchFrames(frames, t);
+      fitEffortProfile(workPcm, workRate, frames, finalMatch.labels, t);
       t.src = '宽带声源声道解耦拟合 v5';
 
-      var finalMatch = matchFrames(frames, t);
       var phones = {};
       finalMatch.labels.forEach(function (p) { phones[p] = (phones[p] || 0) + 1; });
       var vowelClasses = Object.keys(phones).length;
@@ -2495,11 +2817,17 @@
       if (!(opts && opts.skipOutput)) {
         var trainLabels = matchFrames(train, t).labels;
         cal = calibration(train, trainLabels);
-        abs = calibrateEq(t, cal, pcm, SR, false, silenceInfo16, vowelClasses);
-        fitConsonants(pcm, t, cal);
+        calibrateSlopeAndBreathClosedLoop(t, cal, workPcm, workRate, silenceInfo, frames._hnrWindows);
         if (hasWide) {
           wide = calibrateEq(t, cal, opts.widePcm, opts.wideRate, true, silenceInfo, vowelClasses);
-        } else if (Array.isArray(t.outEq)) {
+          calibrateLowHarmonicsPostEq(t, cal, opts.widePcm, opts.wideRate);
+        }
+        abs = calibrateEq(t, cal, pcm, SR, false, silenceInfo16, vowelClasses);
+        if (!hasWide) {
+          calibrateLowHarmonicsPostEq(t, cal, pcm, SR);
+        }
+        fitConsonants(pcm, t, cal);
+        if (!hasWide && Array.isArray(t.outEq)) {
           // Narrowband 16k-only call: populate smooth 64-pt vocalEq tapering cleanly above 7.2 kHz
           var anchor7k = Math.min(0, NSG.outEqDbAt(t.outEq, 6800));
           t.vocalEq = Array.from({ length: 64 }, function (_, idx) {
