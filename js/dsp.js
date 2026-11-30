@@ -1561,7 +1561,8 @@
         if (id === 'a') {
           return { t: 'V', f: [740, 1290, 2480], b: [70, 92, 132], nz: 0, lip: 0 };
         }
-        if (id === 'E' && idx + 1 < phonesList.length && phonesList[idx + 1] === 'n') {
+        // 普通话 ian/üan 保留音素表的前元音目标；四川话沿用自己的 HiFi 调整。
+        if (noteLang === 'zh-x-sichuan' && id === 'E' && idx + 1 < phonesList.length && phonesList[idx + 1] === 'n') {
           return { t: 'V', f: [565, 1460, 2480], b: [70, 92, 132], nz: 0, lip: 0 };
         }
         if (id === 'e' && idx > 0 && phonesList[idx - 1] === 'u_medial' && idx + 1 < phonesList.length && phonesList[idx + 1] === 'I') {
@@ -1695,6 +1696,10 @@
         }
         if (/^(hak|nan-x-teochew)$/.test(noteLang) && index > nuc && /^(i|u)(~)?$/.test(phones[index])) return 0.090;
         if (studioMode && isMandarinLike && index > nuc) {
+          // 长音延长韵腹，滑音只占字尾。快音再按音长压缩，ao/ou 仍比 ai/ei 收得慢。
+          if (noteLang === 'zh' && /^(I|U_a|U_ou|U)$/.test(phones[index])) {
+            return Math.min(phoneDur(phone, 'coda'), dur * 0.38);
+          }
           if (phones[index] === 'I') return Math.max(0.088, Math.min(0.135, dur * 0.44));
           if (phones[index] === 'U_a') return Math.max(0.110, Math.min(0.220, dur * 0.38));
           if (phones[index] === 'U_ou') return Math.max(0.115, Math.min(0.215, dur * 0.38));
