@@ -2982,7 +2982,7 @@
       if (!hasP && Array.isArray(ni.pitchPoints) && ni.pitchPoints.length > 2) hasP = true;
       if (!hasP && cleanPit && cleanPit.length) {
         var bLo = ni.start - 0.05, bHi = ni.start + ni.dur + 0.05;
-        while (pitCur > 0 && cleanPit[pitCur][0] >= bLo) pitCur--;
+        while (pitCur > 0 && cleanPit[pitCur - 1][0] >= bLo) pitCur--;
         while (pitCur < cleanPit.length && cleanPit[pitCur][0] < bLo) pitCur++;
         for (var pk = pitCur; pk < cleanPit.length && cleanPit[pk][0] <= bHi; pk++) {
           if (Math.abs(cleanPit[pk][1]) > 0.5) { hasP = true; break; }
