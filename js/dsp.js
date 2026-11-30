@@ -1602,6 +1602,7 @@
       }
       var zhNasalCoda = isMandarinLike && nuc === phones.length - 2 &&
         NSG.phoneOf(phones[nuc]).t === 'V' && /^(n|ng)$/.test(phones[phones.length - 1]) ? phones[phones.length - 1] : '';
+      var studioIn = studioMode && noteLang === 'zh' && phones[nuc] === 'i' && zhNasalCoda === 'n';
       function isGermanAspStop(index) {
         if ((note.lang || lang) !== 'de' || index >= nuclei[0] || !/^(p|t|k)$/.test(phones[index])) return false;
         if (index > 0 && /^(s|sh)$/.test(phones[index - 1])) return false;
@@ -1615,7 +1616,7 @@
         if (phone.t === 'A') {
           if (isMandarinLike && index < nuclei[0]) {
             if (phones[index] === 'ts_r') return 0.40;
-            if (phones[index] === 'tsh_j') return studioMode ? 0.26 : 0.18;
+            if (phones[index] === 'tsh_j') return studioMode && noteLang === 'zh-x-sichuan' ? 0.26 : 0.18;
           }
           return phone.closure === undefined ? 0.30 : phone.closure;
         }
@@ -1623,6 +1624,8 @@
       }
       function baseSegmentDur(index) {
         var d0 = articulationDur(index), phone = NSG.phoneOf(phones[index]);
+        // 普通话 HiFi 的 h 用短擦音带出元音，沿用音符的辅音速度和借时规则。
+        if (studioMode && noteLang === 'zh' && index < preN && phones[index] === 'h') return d0 * 0.90;
         // Shared singing defaults: friction needs room in every language,
         // including palatalized/long variants and language-specific overrides.
         return d0 * (phone.t === 'F' ? 1.18 : phone.t === 'A' ? 1.15 : 1);
@@ -1635,6 +1638,8 @@
         if (clear === 'L') return 0.082 * consScale;
         // 韵尾保留可辨认的持阻段；短音仍受原有 55% 预算约束，声母 n 不受影响。
         if (zhNasalCoda && index === phones.length - 1) {
+          // in 先唱足 i，再用舌尖短收 n；延音也不延长鼻腔持阻。
+          if (studioIn) return Math.min(0.075, dur * 0.28) * consScale;
           if (studioMode) {
             var nCodaDur = zhNasalCoda === 'n'
               ? Math.min(0.250, 0.075 + Math.max(0, dur - 0.35) * 0.14)
@@ -1655,7 +1660,8 @@
           (phone.t === 'F' || phone.t === 'A' || (phone.t === 'S' && phone.asp)) && dur < 0.18) ?
           (dur <= 0.08 ? 0.78 : 0.78 + 0.22 * ((dur - 0.08) / 0.10)) : 1;
         if (isMandarinLike && phones[index] === 'tsh_j' && index < nuclei[0]) {
-          var qBase = studioMode
+          // 普通话 q 沿用原送气时长，连唱时仍由相邻音符实际可借的时间裁短。
+          var qBase = studioMode && noteLang === 'zh-x-sichuan'
             ? (dur >= 0.25 ? 0.112 : dur <= 0.12 ? 0.090 : 0.090 + 0.022 * ((dur - 0.12) / 0.13))
             : (dur >= 0.25 ? 0.165 : dur <= 0.12 ? 0.135 : 0.135 + 0.030 * ((dur - 0.12) / 0.13));
           return qBase * consScale * zhShortScale;
@@ -2301,6 +2307,7 @@
             notePhone(phones[c2 + 1]) : null;
           var isStudioZhCodaVowel = !!(studioMode && zhNasalCoda && c2 === nuc && nextNasal);
           ev.push({ t0: t0, t1: t1, kind: 'V', pairs: ph.nz >= 0.5 ? nasalVowelPairs(fm.pairs) : fm.pairs, av: (phones[c2] === 'J_ro' ? 0.35 : 1) * segmentComp, fric: 0, nasal: ph.nz || 0,
+            shortNasalApproach: studioIn && c2 === nuc,
             az: ph.nz >= 0.5 ? nasalVowelNz(ph, timbre)[1] : 0,
             closeNasal: nextNasal ? (isStudioZhCodaVowel ? 0.52 : 0.48) : 0,
             closeMix: nextNasal ? (isStudioZhCodaVowel ? 0.34 : 0.28) : 0,
@@ -2318,7 +2325,8 @@
             // 双元音收尾（ao 的 U_a、ou 的 U_ou、普通话 I/U、客/潮复韵母收尾、英语 AY/EY/OY/AW/OW）：在整段内平滑滑向终点。
             glideFrom: (ph.glide || isEnGlide || isZhGlide || isDialectGlide) && prevV && prevV.kind === 'V' ? prevV.pairs : undefined,
             nasalFrom: prevV && prevV.nasalLocus || undefined,
-            nasalFromDur: prevV && prevV.nasalLocus ? (noteLang === 'en' ? 0.036 : noteLang === 'ja' ? 0.055 : undefined) : undefined });
+            nasalFromDur: prevV && prevV.nasalLocus ? (noteLang === 'en' ? 0.036 : noteLang === 'ja' ? 0.055 :
+              studioMode && noteLang === 'zh' && (phones[c2 - 1] === 'm' || phones[c2 - 1] === 'n') ? 0.045 : undefined) : undefined });
           lastVowel = phoneEv0;
           if (nuclei.indexOf(c2) >= 0) {
             if (firstNucleus < 0) firstNucleus = phoneEv0;
@@ -2328,6 +2336,10 @@
           var nPairs = copyPairs(nasalTarget(fm.pairs, !hasVowel)), nZ = (ph.az || 1700) * nasalScale(timbre);
           var isStudioCodaN = !!(studioMode && zhNasalCoda && c2 === phones.length - 1 && hasVowel);
           var nVowelPairs = hasVowel ? consonantPairsVowel(c2) : null;
+          if (studioIn && isStudioCodaN) {
+            // 舌尖闭合时保留前接 i 的高 F2，让韵尾仍有齿龈鼻音的部位线索。
+            nPairs[1][0] = Math.max(nPairs[1][0], nVowelPairs[1][0] * 0.83);
+          }
           if (isStudioCodaN && zhNasalCoda === 'ng' && nVowelPairs) {
             var ngScale = nasalScale(timbre);
             nZ = 2250 * ngScale;
@@ -2343,9 +2355,11 @@
           var nLocus = nNb ? locusPairs({pl: phones[c2] === 'm' ? 'lab' : (phones[c2] === 'ny' || phones[c2] === 'my_ru') ? 'pal' : 'alv'}, phones[c2] === 'n' ? Object.assign({}, nNb, { lip: (nNb.lip || 0) * 0.25 }) : nNb, timbre) : null;
           // Open oral release keeps its natural F2/F3 bandwidths so place transitions remain audible.
           var useNasalRms = (clear === 'N' || isStudioCodaN);
-          var nRelLvl = clear === 'N'
-            ? (studioMode ? (phones[c2] === 'm' ? 0.58 : 0.62) : (phones[c2] === 'm' ? 0.46 : 0.50))
+          var onsetLevel = phones[c2] === 'm' ? 0.46 : 0.50;
+          if (studioMode && (noteLang !== 'zh' || phones[c2] === 'ny')) onsetLevel = phones[c2] === 'm' ? 0.58 : 0.62;
+          var nRelLvl = clear === 'N' ? onsetLevel
             : noteLang === 'de' && ph.syllabic ? 0.55 : isStudioCodaN ? 0.68 : zhNasalCoda && c2 === phones.length - 1 ? 0.48 : NASAL_LEVEL;
+          if (studioIn && isStudioCodaN) nRelLvl = 0.50;
           var nTargetRms = hasVowel && useNasalRms ? nRelLvl * Math.sqrt(chainPower(nVowelPairs, f0n, ha, noteTilt, gl0)) * segmentComp : 0;
           ev.push({ t0: t0, t1: t1, kind: 'N', pairs: nPairs,
             av: (hasVowel ? relLevel(nPairs, nVowelPairs, nRelLvl,
@@ -2477,6 +2491,11 @@
             var hNeighbour = locusNeighbour(phones, c2, locusResolve);
             var roundedH = hNeighbour && hNeighbour.f[1] <= 1000 && hNeighbour.lip >= 0.10;
             var hEvent = ev[ev.length - 1];
+            // 以摩擦保住字头，减少喉部放气及其延续到元音的气声。
+            if (studioMode && noteLang === 'zh') {
+              hEvent.tn *= 0.65;
+              hEvent.glottalOpening = 0.55;
+            }
             // hu/hua/hui：圆唇声道的入口容易鼓起，再留一段较缓的气流淡入。
             hEvent.flowAttack = roundedH ? 0.024 : 0.012;
             if (roundedH) hEvent.flowAttackFraction = 0.45;
@@ -3740,6 +3759,7 @@
         var nCloseMax = studioMode ? (0.070 + 0.110 * morphAmt) : (0.075 + 0.145 * morphAmt);
         var nCloseFrac = studioMode ? (0.26 + 0.14 * morphAmt) : (0.28 + 0.18 * morphAmt);
         var nCloseDur = Math.min(nCloseMax, (e.t1 - e.t0) * nCloseFrac);
+        if (e.shortNasalApproach) nCloseDur = Math.min(nCloseDur, 0.045);
         ncr = Math.max(0, Math.min(1, 1 - (e.t1 - t) / Math.max(1e-6, nCloseDur)));
         ncr = ncr * ncr * (3 - 2 * ncr);
       }
@@ -3751,7 +3771,8 @@
       if (!e && curMix > 0) tgtMix = curAv >= 1e-3 ? curMix : 0;
       var tgtZ = e && (e.az || (e.closeAz && ncr > 0 ? e.closeAz : 0) || (inXf && e.xfAz));
       if (tgtZ) curZ = curMix < 1e-3 ? tgtZ : curZ + (tgtZ - curZ) * aForm;
-      curMix += (tgtMix - curMix) * (tgtMix > curMix ? e && e.sonorant === 'N' ? aFormLat : aForm : aMixOut);
+      var mixOut = nasalEdge && e.shortNasalApproach ? aFormFast : aMixOut;
+      curMix += (tgtMix - curMix) * (tgtMix > curMix ? e && e.sonorant === 'N' ? aFormLat : aForm : mixOut);
       var tgtNasal = e ? e.nasal + (e.closeNasal ? (e.closeNasal - e.nasal) * ncr : 0) : 0;
       if (inXf && e.anticipation) tgtNasal = e.xfNasal * (1 - xr) + tgtNasal * xr;
       curNasal += (tgtNasal - curNasal) * aForm;
@@ -3989,7 +4010,8 @@
         var isVlessFr = !e || e.kind === 'B' || e.kind === 'S' || (e.kind === 'F' && !(e.av > 0)) || (active && (active._rest || active._breath));
         var isVlessObs = !!(e && (e.kind === 'S' || (e.kind === 'F' && !(e.av > 0))));
         if (isVlessFr) {
-          abductLevel += (1.0 - abductLevel) * aAbdClose;
+          var opening = e && e.glottalOpening !== undefined ? e.glottalOpening : 1;
+          abductLevel += (opening - abductLevel) * aAbdClose;
           if (isVlessObs) {
             prevWasVoicelessObs = true;
             if (e && ((e.asp || 0) > 0 || e.aspPairs)) prevWasAspObs = true;
@@ -4018,6 +4040,7 @@
             nextEvent.t0 - t >= 0 && nextEvent.t0 - t < 0.030) {
           var uPreA = (0.030 - (nextEvent.t0 - t)) / 0.030;
           preAbd = uPreA * uPreA * (3 - 2 * uPreA) * 0.45;
+          if (nextEvent.glottalOpening !== undefined) preAbd *= nextEvent.glottalOpening;
         }
         effAbd = Math.max(abductLevel, preAbd);
         var dynOctTgt = voicedNote ? Math.max(-1.2, Math.min(0.8, Math.log2(Math.max(0.15, frameMixGain)))) : 0;
