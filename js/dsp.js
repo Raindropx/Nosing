@@ -2695,6 +2695,9 @@
         var isWaveguideFric = ph.t === 'F' && /^(s|sr|xc|sh)$/.test(phones[c2]);
         var isWaveguideAffr = ph.t === 'A' && ph.na && !ph.na.v && /^(alv|ret|pal)$/.test(ph.pl || '');
         if (modeB && (isWaveguideFric || isWaveguideAffr)) {
+          if (studioMode && noteLang === 'zh' && onsetCons && /^(sr|ts_r|tsh_r)$/.test(phones[c2])) {
+            ev[ev.length - 1].mandarinRetroflex = true;
+          }
           ev[ev.length - 1].frontCavity = true;
           if (isWaveguideAffr && ev[ev.length - 2] && ev[ev.length - 2].kind === 'S') {
             ev[ev.length - 2].frontCavity = true;
@@ -4409,6 +4412,11 @@
         curFrontCavity += (frontTarget - curFrontCavity) * aFric;
         if (curFrontCavity < 1e-8) curFrontCavity = 0;
         ctrl[ctrlIdx].frontCavity = curFrontCavity;
+        if (e && (e.mandarinRetroflex || (inXf && prevEv && prevEv.mandarinRetroflex))) {
+          ctrl[ctrlIdx].retroflexMix = inXf
+            ? (prevEv && prevEv.mandarinRetroflex ? 1 - xr : 0) + (e.mandarinRetroflex ? xr : 0)
+            : 1;
+        }
         if (e) {
           lastVoicedHighGate = e.kind === 'F' || e.kind === 'S' ? 0 : (studioMode && e.kind === 'N' ? 0.28 : 1);
           ctrl[ctrlIdx].voicedHighGate = /^(V|G|L)$/.test(e.kind) ? 1 : (studioMode && e.kind === 'N' ? 0.28 : 0);
@@ -5789,6 +5797,13 @@
       Math.max(0, Math.min(1, timbre.consonantSoftness)) : 0;
     var consonantLp = 0, tractLp = 0, consonantCoef = Math.exp(-2 * Math.PI * (studio ? 3600 : 1800) / SR);
     var cavScale = studio ? Math.max(0.86, Math.min(1.24, Math.pow(nasScale, 0.72))) : 1;
+    // Short-tract timbres can move Mandarin retroflex noise into the /s/ band.
+    // Ease down the friction band only where the output EQ still passes that high end.
+    var retroflexCut = studio ? 0.30 * clampUnit((nasScale - 1.11) / 0.22) : 0;
+    if (retroflexCut && masterOutEq) {
+      var trebleDb = NSG.outEqDbAt(masterOutEq, 6000) - NSG.outEqDbAt(masterOutEq, 3200);
+      retroflexCut *= clampUnit(1 + trebleDb / 12);
+    }
     var tractSoft1 = 0, tractSoft2 = 0, tnSoftCoef = 0, lastTnLpHz = 0;
     var frictionCache = Object.create(null), frictionReference = 1;
     if (modeB && !rawSrc) {
@@ -5846,6 +5861,9 @@
             wFricHz = Math.min(4800, wFricHz * 1.20 * cavScale);
             wFricBw = Math.min(3800, wFricBw * 1.75);
           }
+          var wRetroScale = 1 - retroflexCut * (wc.retroflexMix || 0);
+          wFricHz *= wRetroScale;
+          wFricBw *= wRetroScale;
         } else if (studio && wc.isBreath && !wc.breathCustomFreq) {
           wFricHz = 3100;
           wFricBw = Math.max(wFricBw, 2600);
@@ -6105,6 +6123,9 @@
           frictionHz = Math.min(4800, frictionHz * 1.20 * cavScale);
           frictionBw = Math.min(3800, frictionBw * 1.75);
         }
+        var retroScale = 1 - retroflexCut * (c.retroflexMix || 0);
+        frictionHz *= retroScale;
+        frictionBw *= retroScale;
       } else if (studio && c.isBreath && !c.breathCustomFreq) {
         frictionHz = 3100;
         frictionBw = Math.max(frictionBw, 2600);
