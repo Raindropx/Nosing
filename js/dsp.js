@@ -1365,6 +1365,16 @@
     return true;
   }
 
+  function resolveTrackPhonemizer(score, trk) {
+    if (trk && trk.phonemizer !== undefined) return trk.phonemizer;
+    if (!score || !Array.isArray(score.tracks)) return score && score.phonemizer;
+    var vCount = 0;
+    for (var i = 0; i < score.tracks.length; i++) {
+      if (score.tracks[i] && score.tracks[i].type === 'vocal' && ++vCount > 1) return undefined;
+    }
+    return score.phonemizer;
+  }
+
   /* ---------- 事件表：把每个音符拆成"声道形状"时段 ---------- */
   function buildEvents(score, timbre, tm, lang, japaneseFriction, japaneseVoicedFriction, collectPhones, nasalRelease, nasalTract) {
     var timingOnly = collectPhones === 'timingOnly';
@@ -1373,7 +1383,7 @@
     for (var i = 0; i < score.tracks.length; i++) if (score.tracks[i].type === 'vocal') { trk = score.tracks[i]; break; }
     if (!trk) trk = score.tracks[0];
     var effLang = (trk && trk.lang) || lang;
-    var effPh = trk && trk.phonemizer !== undefined ? trk.phonemizer : score.phonemizer;
+    var effPh = resolveTrackPhonemizer(score, trk);
     var effTimbre = (trk && trk.timbre) || timbre;
     timbre = effTimbre;
     lang = effLang;
@@ -6867,9 +6877,11 @@
   }
 
   function trackRenderScore(score, trk) {
+    var effPh = resolveTrackPhonemizer(score, trk);
     var s = Object.assign({}, score, { tracks: [trk] });
     if (trk && trk.lang) s.lang = trk.lang;
-    if (trk && trk.phonemizer !== undefined) s.phonemizer = trk.phonemizer;
+    if (effPh !== undefined) s.phonemizer = effPh;
+    else delete s.phonemizer;
     return s;
   }
 

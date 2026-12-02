@@ -1103,7 +1103,8 @@
   }
 
   function trackPhonemizer(tr) {
-    return tr && tr.phonemizer !== undefined ? tr.phonemizer : (state.score && state.score.phonemizer);
+    if (tr && tr.phonemizer !== undefined) return tr.phonemizer;
+    return vocalTrackIndices(state.score).length <= 1 ? (state.score && state.score.phonemizer) : undefined;
   }
 
   function trackEffectiveLang(tr) {
@@ -5145,13 +5146,12 @@
       NSG.TEMPO.apply(state.score, [{ beat: 0, bpm: res.tempo }]);
     }
     if (res.tempo) $('#tempo').value = Math.round(state.score.tempo * 100) / 100;
-    var prevPh = state.score && state.score.phonemizer;
-    if (res.lang) state.score.lang = res.lang;
+    state.score.lang = (rawTracks[0] && rawTracks[0].lang) || res.lang || 'zh';
+    delete state.score.phonemizer;
     // The source language recommends a phonemizer; the user's next selection
     // overrides every imported per-note language without rewriting the lyrics.
     roll.lang = state.score.lang;
-    roll.phonemizer = rawTracks.length > 1 ? undefined : prevPh;
-    if (rawTracks.length > 1 && state.score) delete state.score.phonemizer;
+    roll.phonemizer = undefined;
     if (res.root) { state.score.root = res.root; $('#keySel').value = String(res.root); }
     state.title = res.title || f.name.replace(/\.[^.]+$/, '');
 
@@ -5159,8 +5159,8 @@
     var baseTimbre = res.timbre ? NSG.migrateTimbre(res.timbre) : NSG.presetTimbre('f2');
     var instNotes = res.acc ? normNotes(res.acc) : [];
     state.score.tracks = rawTracks.map(function (tr, i) {
-      var tLang = tr.lang || res.lang || state.score.lang || 'zh';
-      var tPh = tr.phonemizer !== undefined ? tr.phonemizer : (rawTracks.length === 1 ? prevPh : undefined);
+      var tLang = tr.lang || res.lang || 'zh';
+      var tPh = tr.phonemizer;
       var trackNotes = normNotes(tr.notes || []);
       var trackPit = NSG.TUNING && NSG.TUNING.decoupleTrackPitch
         ? NSG.TUNING.decoupleTrackPitch(trackNotes, tr.pit, { sampledPit: !!(tr.sampledPit || res.sampledPit) })
@@ -5317,7 +5317,7 @@
         : (tr.pit ? NSG.TUNING.pitPoints(tr.pit) : []);
       addedNotes += norm.length;
       var tLang = tr.lang || res.lang || fallbackLang;
-      var tPh = tr.phonemizer !== undefined ? tr.phonemizer : (tr.lang || undefined);
+      var tPh = tr.phonemizer;
       var tTimbre = tr.timbre ? NSG.migrateTimbre(tr.timbre) : (res.timbre ? NSG.migrateTimbre(res.timbre) : NSG.cloneTimbre(fallbackTimbre));
       var trackObj = {
         id: 'v' + uid(),
@@ -5461,7 +5461,7 @@
           return {
             name: tr.name || t('layer.defaultName', { n: i + 1 }, '人声 ' + (i + 1)), notes: tr.notes.slice(), pit: tr.pit ? tr.pit.slice() : undefined, repaired: 0,
             lang: tr.lang || (p.score && p.score.lang) || 'zh',
-            phonemizer: tr.phonemizer !== undefined ? tr.phonemizer : (p.score && p.score.phonemizer),
+            phonemizer: tr.phonemizer !== undefined ? tr.phonemizer : (vTracks.length <= 1 ? (p.score && p.score.phonemizer) : undefined),
             timbre: tr.timbre || p.timbre,
             vocalEngine: tr.vocalEngine,
             vol: tr.vol, pan: tr.pan, muted: !!tr.muted
@@ -6495,7 +6495,7 @@
   /* ---------------- 关于 ---------------- */
   function openAbout() {
     modal(t('about.title', null, '关于 NSG 歌声合成器'),
-      '<h3>' + t('about.heading', null, 'NSG 歌声合成器 V10') + '</h3>' +
+      '<h3>' + t('about.heading', null, 'NSG 歌声合成器 V11') + '</h3>' +
       '<p>' + t('about.p1', null, '发声方法：先算出没有滤波的声带音——最多 64 阶倍频振幅叠加（表内 16 阶给定，表外按 −12dB/oct 续接），各阶固定随机相位；再让它穿过口腔与鼻腔的共振腔。口腔用六级共振峰级联（F1–F6，各自带中心频率与带宽，F4/F5/F6 位置由参数块单独给出），鼻腔以极点＋零点支路并联耦合；清擦音单独走并行噪声通道，最后叠加回主干，出口再过一级唇端辐射（+6dB/oct）。') + '</p>' +
       '<p>' + t('about.p2', null, '人声默认使用 HiFi 模式，以原生 48kHz 单声道合成。关闭工具栏的“HiFi”可切换到 16kHz。') + '</p>',
       '<button class="abtn" data-close>' + t('common.gotIt', null, '知道了') + '</button>');
@@ -6779,10 +6779,10 @@
   function updateVersionLabel(item) {
     var verEl = $('#appVersionTag') || $('.tb-left i');
     if (!verEl) return;
-    var cur = String(verEl.textContent || 'v10.2008');
+    var cur = String(verEl.textContent || 'v11.2008');
     verEl.textContent = /\.\d{4}$/.test(cur)
       ? cur.replace(/\.\d{4}$/, '.' + item.versionSuffix)
-      : 'v10.' + item.versionSuffix;
+      : 'v11.' + item.versionSuffix;
   }
 
   function updateTransparencyVisibility(item) {

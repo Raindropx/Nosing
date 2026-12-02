@@ -852,6 +852,7 @@
     var key = String(value || '').trim().toLowerCase().replace(/_/g, '-');
     if (/^(?:zh-)?hak(?:-|$)/.test(key) || /^(hakka|客家[話话語语]|客[語语])$/.test(key)) return 'hak';
     if (/^(nan-x-teochew|teochew|chaozhou|潮州[話话語语]|潮[語语])$/.test(key)) return 'nan-x-teochew';
+    if (/^(?:zh-min-)?nan(?:-|$)/.test(key) || /^(minnan|min-nan|hokkien|taiwanese|闽南[話话語语]?|閩南[話话語语]?|台[語语湾灣]?[話话]?|臺[語语灣]?[話话]?)$/.test(key)) return 'nan';
     if (/^(?:zh|cmn)-x-(?:sichuan|chengdu)$/.test(key) || /^(sichuan(?:ese)?|chengdu|四川[話话語语]?|成都[話话語语]?|蜀[語语]|川[話话])$/.test(key)) return 'zh-x-sichuan';
     if (/^(?:art-x-)?(?:xdi8|shidinn|xiding)$/.test(key) || /^(希[顶頂][語语]?)$/.test(key)) return 'xdi8';
     if (/^(?:tlh|tlhingan(?:-hol)?|klingon|piqad)(?:-|$)/.test(key) || /^(克林[贡貢][語语]?)$/.test(key)) return 'tlh';
@@ -870,21 +871,28 @@
     if (/^(?:id|in|ind)(?:-|$)/.test(key) || /^(indonesian|bahasa[ -]indonesia|印尼语|印度尼西亚语)$/.test(key)) return 'id';
     if (/^(?:ms|msa|may|zsm)(?:-|$)/.test(key) || /^(malay|bahasa[ -](?:melayu|malaysia)|马来语)$/.test(key)) return 'ms';
     if (/^(?:th|tha)(?:-|$)/.test(key) || /^(thai|ภาษาไทย|ไทย|泰语)$/.test(key)) return 'th';
+    if (/^(?:zh|cmn)(?:-|$)/.test(key)) return 'zh';
+    if (/^ja(?:-|$)/.test(key)) return 'ja';
+    if (/^en(?:-|$)/.test(key)) return 'en';
+    if (/^yue(?:-|$)/.test(key)) return 'yue';
     if (/^ko(?:-|$)/.test(key)) return 'ko';
     if (/^vi(?:-|$)/.test(key)) return 'vi';
     if (/^(?:tok|toki[- ]?pona)(?:-|$)/.test(key) || key === '道本语') return 'tok';
     if (key === 'asaxi' || key === 'art-x-asaxi') return 'asaxi';
-    return { en: 'en', eng: 'en', english: 'en', zh: 'zh', chn: 'zh', chinese: 'zh', mandarin: 'zh',
-      ja: 'ja', jpn: 'ja', japanese: 'ja', yue: 'yue', cantonese: 'yue',
-      kor: 'ko', korean: 'ko', '朝鲜语': 'ko', '韩语': 'ko', '한국어': 'ko',
+    return { en: 'en', eng: 'en', english: 'en', '英语': 'en', '英語': 'en', '英文': 'en',
+      zh: 'zh', chn: 'zh', cmn: 'zh', chinese: 'zh', mandarin: 'zh', '中文': 'zh', '汉语': 'zh', '漢語': 'zh', '普通话': 'zh', '普通話': 'zh', '国语': 'zh', '國語': 'zh',
+      ja: 'ja', jpn: 'ja', japanese: 'ja', '日语': 'ja', '日語': 'ja', '日文': 'ja', '日本語': 'ja',
+      yue: 'yue', cantonese: 'yue', '粤语': 'yue', '粵語': 'yue', '广东话': 'yue', '廣東話': 'yue',
+      kor: 'ko', korean: 'ko', '朝鲜语': 'ko', '韩语': 'ko', '韓語': 'ko', '한국어': 'ko',
       vie: 'vi', vietnamese: 'vi', '越南语': 'vi', 'tiếng việt': 'vi' }[key];
   }
   function phonemizerLang(value) {
     var name = String(value || '');
     var code = importLang(name);
-    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh)$/.test(code)) return code;
+    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh)$/.test(code)) return code;
     if (/Hakka/i.test(name)) return 'hak';
     if (/Teochew|Chaozhou/i.test(name)) return 'nan-x-teochew';
+    if (/Minnan|Hokkien|Taiwanese|闽南|閩南|台[語语]|臺[語语]/i.test(name)) return 'nan';
     if (/Sichuan|Chengdu|四川|成都/i.test(name)) return 'zh-x-sichuan';
     if (/Xdi8|Shidinn|希[顶頂]/i.test(name)) return 'xdi8';
     if (/Klingon|tlhIngan|pIqaD|克林[贡貢]/i.test(name)) return 'tlh';
@@ -912,9 +920,14 @@
     if (/Chinese|Mandarin|Pinyin/i.test(name)) return 'zh';
     if (/Japanese/i.test(name)) return 'ja';
   }
-  // A spelling check independent of dictionary loading: many pinyin syllables
-  // (you, an, long, shang...) also occur in the English dictionary.
-  var PINYIN = new Set(('a ai an ang ao e ei en eng er o ou m n ng ' +
+
+  /* ---------------- 多语种歌词自动识别 ----------------
+     用于无语种标记的导入工程，按各音层（轨道）整体歌词特征推断音素器。
+     注意：像四川话（zh-x-sichuan）及纯汉字书写的潮州话/希顶语无法与普通话文本区分，不纳入自动判断；
+     普通话拼音、日语罗马音、韩语罗马音与英语等拉丁语种虽然都用英文字母，但音节闭集、韵尾结构、
+     辅音丛、元音二合字母及虚词分布截然不同，按整轨分布综合评分。 */
+  function wordSet(s) { return new Set(s.split(/\s+/)); }
+  var PINYIN = wordSet('a ai an ang ao e ei en eng er o ou m n ng ' +
     'ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ' +
     'pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu ' +
     'ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu ' +
@@ -936,36 +949,793 @@
     'za zai zan zang zao ze zei zen zeng zi zong zou zu zuan zui zun zuo ' +
     'ca cai can cang cao ce cen ceng ci cong cou cu cuan cui cun cuo ' +
     'sa sai san sang sao se sen seng si song sou su suan sui sun suo ' +
-    'ya yan yang yao ye yi yin ying yo yong you yu yue yuan yun wa wai wan wang wei wen weng wo wu').split(/\s+/));
-  function guessLyricLanguage(notes) {
-    var lyrics = notes.map(function (n) { return cleanLyric(n.lyric || n.lyrics || ''); });
-    if (lyrics.some(function (s) { return /[\uf8d0-\uf8e9]/.test(s); })) return 'tlh';
-    if (lyrics.some(function (s) { return /[ก-ฮ]/.test(s); })) return 'th';
-    if (lyrics.some(function (s) { return /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/.test(s); })) return 'ko';
-    if (lyrics.some(function (s) { return /[ăâđêôơư\u1ea0-\u1ef9]/i.test(s.normalize('NFC')); })) return 'vi';
-    if (lyrics.some(function (s) { return /[єіїґ]/i.test(s.normalize('NFC')); })) return 'uk';
-    if (lyrics.some(function (s) { return /[\u0400-\u04ff]/.test(s); })) return 'ru';
-    if (lyrics.some(function (s) { return /[ąćęłńśźż]/i.test(s.normalize('NFC')); })) return 'pl';
-    if (lyrics.some(function (s) { return /[ĉĝĥĵŝŭ]/i.test(s.normalize('NFC')); })) return 'eo';
-    if (lyrics.some(function (s) { return /[\u3040-\u30ff\u3400-\u9fff]/.test(s); })) return undefined;
-    if (lyrics.some(function (s) { return /^[a-z][a-z'’]*#[1-9]\d*$/i.test(s); })) return 'en';
-    var words = lyrics.filter(function (s) { return s && !slurMark(s) && !/^(?:R|rest|SP|br[1-5]?|AP)$/i.test(s); });
-    var pinyin = words.filter(function (s) { return PINYIN.has(s.toLowerCase().replace(/ü/g, 'v').replace(/u:/g, 'v').replace(/[1-5]$/, '')); });
-    // Require a predominantly pinyin phrase, not an isolated ambiguous "you".
-    var distinctPinyin = pinyin.some(function (s) {
-      return !/^(?:a|an|ban|bang|can|chi|dan|den|ding|dong|dun|duo|fan|fang|fen|gang|gong|ha|hang|he|hen|hong|long|ma|man|me|men|mi|mu|nan|pa|pan|pang|pen|pi|pin|ping|qi|ran|rang|re|sang|she|song|sun|tan|tang|ti|ting|tong|wan|wang|xi|ya|yang|yin|yo|you)$/i.test(s);
+    'ya yan yang yao ye yi yin ying yo yong you yu yue yuan yun wa wai wan wang wei wen weng wo wu');
+
+  // Overlap between Pinyin and English words / Japanese Romaji CV morae; excluded when counting exclusively-Pinyin syllables.
+  var PY_AMBIGUOUS = wordSet('a ai an ba ban bang bi bo bu ca can cha chi chu da dan de den di ding dong du duo e ' +
+    'fa fan fang fen fu ga gan gang ge gong gu ha han hang he hen hong hu ji ju ka kan ke ku la lan le li lo long lu ' +
+    'ma man me men mi mo mu na nan ne ni nu o pa pan pang pei pen pi pin ping po pu ran rang re ri ru ' +
+    'sa san sang se sha she shi shu si song su sun ta tan tang te ti ting tong tu wa wan wang wo wu ya yang ye yi yin yo you yu za ze zu');
+
+  var ZH_PINYIN_WORDS = wordSet('women nimen tamen shenme zenme weishenme meiyou zhidao xihuan xiangnian yongyuan ' +
+    'shijie shijian mingtian jintian zuotian xianzai yijing keyi buneng buyao bushi ruguo yinwei suoyi keshi danshi ' +
+    'zhende zheyang nayang yiqi ziji pengyou aiqing yanlei weixiao wenrou xingfu kuaile gudu jimo huiyi huainian ' +
+    'tiankong yangguang yueguang xingkong mengxiang gesheng shengyin xintiao woaini duibuqi meiguanxi youmeiyou ' +
+    'wode nide tade woshi nishi tashi wobu nibu tabu wozai nizai woxiang nixiang woyao niyao geiwo geini rangwo rangni ' +
+    'aini buai dahai gushi zaijian sinian weilai guoqu yisheng yige yiyang yizhi yiding zhege nage zheli nali nar zher dianr huar wanr');
+  var ZH_PINYIN_PARTICLES = wordSet('de le zhe guo zai shi bu wo ni ta men hen dou ye jiu hai yao hui gei rang ba bei cong dao dui gen');
+  var ZH_CORE_GRAM = wordSet('wo ni ta de le bu shi zai zhe na gei rang ba bei dou jiu hai yao hui');
+
+  var ROMAJI_MORA_RE = /^(?:cl|q|nn?|(?:kk|ss|tt|pp|cc|dd|gg|bb|zz|jj|ff|tch)?(?:[kgsztdnhbpmyrw]|ky|gy|sh|sy|ch|ty|cy|ny|hy|my|ry|by|py|ts|dz|dj|zy|jy|fy|vy|kw|gw|tw|dw|th|dh|wh|qw|[fvj])?[aiueo]-?)$/;
+  var JA_NON_PINYIN_MORA = wordSet('no ko so to do ho ro ki gi hi ra be pe tsu kya kyu kyo sha shu sho sya syu syo ' +
+    'cha chu cho tya tyu tyo nya nyu nyo hya hyu hyo mya myu myo rya ryu ryo gya gyu gyo bya byu byo pya pyu pyo ' +
+    'ja ju jo zya zyu zyo jya jyu jyo zo go dzu dzi cl');
+  var JA_ROMAJI_WORDS = wordSet('watashi atashi watasi atasi boku kimi anata kokoro sekai namida hikari hikaru kotoba ashita asita kinou kyou ' +
+    'itsumo itumo kitto zutto motto sotto datte kedo keredo dakara soshite sosite sorede arigatou arigato sayonara sayounara gomen ' +
+    'ohayou konbanwa hajimete hazimete wasurenai oboete omoidasu omoide kimochi kimoti egao mirai kiseki tsubasa tubasa kizuna jikan ' +
+    'hitori futari hutari hitotsu hitotu minna dareka nanika dokoka itsuka ituka daisuki aishiteru aisiteru warau mieru kikoeru ' +
+    'shinjite sinzite negai chikai tikai shizuka sizuka sakura haruka kanata ' +
+    'inori utau sora kaze hana yume natsu natu fuyu huyu haru yoru suki doko koko soko dare nani namae');
+  var JA_PARTICLES = wordSet('no wo wa ga ni to mo de ka yo ne na sa ze zo');
+
+  var KO_ROM_SYL_RE = /^(?:kk|tt|pp|gg|dd|bb|ss|jj|ch|sh|[gndrlmbsjktph])?(?:yae|yeo|wae|weo|ae|eo|ye|ya|wa|oe|yo|wo|we|wi|yu|eu|ui|oo|[aeiou])(?:ng|kk|gg|ss|gs|nj|nh|lg|lm|lb|ls|lt|lp|lh|bs|[gkndtlmbpsjch])?$/;
+  var KO_DISTINCT_RE = /(?:^(?:kk|tt|pp|gg|dd|bb|jj)|yae|yeo|wae|weo|eo|eu|^(?:[gndrmbsjktph]|ch)ae$|(?<![a-z])(?:oe|ui|eun|neun|reul|eul|deul|seup|eop|cheo|reom|yeon|hyeon|byeol|gyeol|kko|kka|kke|tto|tta|tte|ppa|ppeo|jja|jji)$)/;
+  var KO_ROM_WORDS = wordSet('sarang saranghae saranghaeyo bogosipeo bogoshipeo bogosipda bogoshipda hajima gajima uljima itjima ' +
+    'gwaenchana gwaenchanayo mianhae mianhaeyo gomawo gomapseumnida gamsahamnida annyeong jebal jinjja jeongmal neomu manhi ' +
+    'hangsang eonjena yeongwonhi hamkke honja oneul naeil eoje jigeum uri naneun neoneun neoreul nareul geudae ' +
+    'dangsin chingu oppa eonni unni noona nuna hyeong hyung maeum haneul baram nunmul gieok sigan sesang byeol ' +
+    'kkum norae moksori cheoreom eopseo isseo alayo mollayo joha johahae gidaryeo michyeo');
+
+  var JYUTPING_RE = /^(?:h?(?:m|ng)|(?:gw|kw|ng|[bpmfdtnlgkhwzcsj])?(?:aa|oe|eo|yu|[aeiou])(?:i|u)?(?:ng|[mnptk])?)[1-6]?$/;
+  var YUE_EXCLUSIVE_RE = /^(?:(?:gw|kw)[a-z]+|(?:[bpmfdtnlgkhwzcsj]|ng)?(?:aa[iunmptk]|aa(?:ng)?|oe[ikngt]*|eo[int]*|yu[nt])[1-6]?|(?:ngo|nei|keoi|hai|ge|zo|mou|di|sik|uk|jat|sap|jung|coeng|hoeng|loeng|soeng|zoeng|joeng|seoi|leoi|zeoi|ceoi|deoi|teoi|neoi|heoi|geoi)[1-6]?)$/;
+  var TAILO_RE = /^(?:h?(?:m|ng)h?|(?:tsh|chh|ts|ch|ph|th|kh|ng|[pbmtlnkgshjz])?(?:oo|[aeiou]{1,3})(?:nn)?(?:ng|[mnptkh])?)[1-8]?$/;
+  var NAN_EXCLUSIVE_RE = /^(?:(?:tsh|chh)[a-z]+|[a-z]*nn[1-8]?|(?:ph|th|kh)?[a-z]+h[48]?|(?:gua|gun|lan|lang|hoo|khoo|boo|goo|loo|too|poo|soo|tsoo|tshoo|kiann|tiann|siann|hiann|piann|miann|uann|kuann|suann|phah|kah|lah|mah|tah|pah|bah|loh|koh|toh|bue|beh|mng|sng|tng)[1-8]?)$/;
+
+  var ARP_SYMS = wordSet('aa ae ah ao aw ay eh er ey ih iy ow oy uh uw ax b ch d dh dx f g hh jh k l m n ng p r s sh t th v w y z zh tr dr mv');
+  var ARP_VOWEL_OR_SPEC = /^(?:aa|ae|ah|ao|aw|ay|eh|er|ey|ih|iy|ow|oy|uh|uw|ax|dh|hh|jh|th|zh|dx)[0-2]?$/;
+
+  var TOKI_PONA_WORDS = wordSet('a akesi ala alasa ale ali anpa ante anu awen e en esun ijo ike ilo insa jaki jan jelo jo ' +
+    'kala kalama kama kasi ken kepeken kili kin kipisi kiwen ko kon kule kulupu kute la lape laso lawa leko len lete li ' +
+    'lili linja lipu loje lon luka lukin lupa ma mama mani meli mi mije moku moli monsi monsuta mu mun musi mute ' +
+    'namako nanpa nasa nasin nena ni nimi noka o oko olin ona open pakala pali palisa pan pana pi pilin pimeja pini ' +
+    'pipi poka poki pona pu sama seli selo seme sewi sijelo sike sin sina sinpin sitelen soko sona soweli suli suno ' +
+    'supa suwi tan taso tawa telo tenpo toki tomo tonsi tu unpa uta utala walo wan waso wawa weka wile');
+  var TOKI_PONA_CORE = wordSet('toki pona sina olin pilin lukin tenpo tomo suno telo mute lili suli taso seme kalama kepeken wile sona jan musi lon tawa');
+
+  var VOCAB = {
+    en: wordSet('the and you your yours my mine me we us our they them their he him his she her it its this that these those ' +
+      'what when where which who why how with without from into through about around before after under over again away back ' +
+      'down out off just only still even ever never always maybe very much many some any every all both each other another ' +
+      'am is are was were be been being have has had do does did will would shall should can could may might must ' +
+      'want wanna gonna gotta need know think feel see look hear say tell give take come make go going ' +
+      'love heart night light time life world dream dreams eyes sky star stars song sing home alone tonight forever baby yeah ' +
+      'for not but don\'t can\'t won\'t i\'m it\'s that\'s you\'re we\'re let\'s there here now then than too so no yes ' +
+      'little twinkle wonder happy birthday summer sadness shine bright shadow falling flying crying smiling waiting holding'),
+    de: wordSet('ich du er sie es wir ihr mich dich sich mir dir uns euch ihnen mein meine meiner meinen meinem dein deine ' +
+      'sein seine unser unsere euer der die das den dem des ein eine einen einem einer kein keine keinen und oder aber denn ' +
+      'sondern weil wenn dass ob als wie wo was wer wann warum nicht nichts nie niemals immer wieder noch schon nur auch ' +
+      'sehr viel mehr alles alle allein zusammen mit ohne für fuer von vom zu zum zur bei beim nach aus auf im am ' +
+      'über ueber unter vor hinter durch gegen bis bin bist ist sind seid war waren habe hast hat haben werde wirst wird ' +
+      'werden kann kannst will willst muss soll liebe herz nacht tag licht zeit leben welt traum augen himmel lied seele ' +
+      'heute morgen gestern ewig schön schoen weiß weiss'),
+    pl: wordSet('ja ty on ona ono my wy oni one mnie ciebie cię cie tobie go jej nas wam mój moj moja moje twój twoj twoja ' +
+      'twoje swój nasz nasza wasz ten tamten kto co który ktory jaki gdzie kiedy jak dlaczego oraz ale lecz lub albo czy ' +
+      'ponieważ żeby zeby gdy jeśli jesli nie tak już juz jeszcze tylko zawsze nigdy bardzo wszystko wszyscy nic nikt ' +
+      'tutaj tam teraz we ze od po za nad pod przed między miedzy przez dla bez przy jestem jesteś jestes jest jesteśmy ' +
+      'są mam masz chcę chce mogę moge kocham miłość milosc serce noc dzień dzien życie zycie świat swiat niebo oczy'),
+    fi: wordSet('minä mina mä sinä sina sä hän me te he minun mun sinun sun hänen meidän tämä tama tuo nämä nuo joka ' +
+      'mikä mika kuka missä missa mistä mista minne milloin miksi miten kuinka ja tai vai mutta mut sillä koska kun jos ' +
+      'vaikka että etta kuin niin nyt aina ei en et emme ette eivät on olen olet olemme olette ovat oli ilman kanssa ' +
+      'vain vielä viela kaikki sydän sydan sydämeni sydameni rakkaus rakastan sinua yö päivä paiva elämä elama maailma ' +
+      'taivas valo laulu ikuisesti'),
+    es: wordSet('el los las del al una unos unas yo tú él ella nosotros ellos ellas mis tus sus nuestro nuestra nuestros ' +
+      'nuestras pero porque para contigo conmigo ahora aquí aqui mañana manana ayer cuando donde cómo como más muy ' +
+      'todo toda todos todas nada algo alguien nadie nunca jamás también solo sin sobre entre hasta desde hacia ' +
+      'eres soy estoy estás está estamos están tengo tienes tiene quiero quieres quiere amo beso podemos puedo puedes ' +
+      'vamos hacer decir cantar bailar vivir sentir olvidar vida amor corazón corazon alma noche día ojos ' +
+      'manos mundo canción cancion cielo fuego sueño sueno luna estrellas viento lluvia dolor siempre tiempo vuelve'),
+    pt: wordSet('não nao sim eu você voce vocês voces ele ela nós eles elas meu minha meus minhas teu tua seu sua ' +
+      'nosso nossa um uma uns umas do da dos das no na nos nas pelo pela pelos pelas num numa com sem para pra pro ' +
+      'mas mais muito muita tudo nada alguém alguem ninguém ninguem sempre nunca jamais quando onde porque quem qual ' +
+      'sou és somos são sao estou está estão tenho tem quero posso vou vai vão amo beijo viver vida amor coração coracao ' +
+      'saudade paixão paixao solidão solidao sorriso abraço abraco noite olhar olhos mão mundo canção cancao ' +
+      'lua estrelas vento chuva juntos agora hoje amanhã amanha ontem então entao também tambem'),
+    it: wordSet('il lo gli le uno una dello della dei degli delle allo alla ai agli alle dallo dalla nel nello nella ' +
+      'nei negli nelle sul sullo sulla col con per tra fra senza contro verso dentro fuori non che chi cui come dove ' +
+      'quando perché perche però pero anche ancora forse insieme adesso domani ieri solo tutto tutta tutti tutte ' +
+      'niente nulla mai sempre ogni questo questa questi queste quello quella io lui lei noi voi loro mio mia miei mie ' +
+      'tuo tua suo sua nostro nostra sono sei siamo siete abbiamo voglio posso fai amo bacio vita amore cuore ' +
+      'notte giorno sole luce mare luna stelle vento pioggia cielo occhi mondo canzone più piu già gia così cosi'),
+    fr: wordSet('je tu il elle on nous vous ils elles les une des du au aux ce cet cette ces mon ton son mes tes ses ' +
+      'notre votre leur leurs moi toi lui eux qui que quoi dont où mais ou et donc car ni ne pas plus jamais rien ' +
+      'personne toujours encore aussi très tres bien tout tous toute toutes dans sur sous avec sans pour par chez ' +
+      'vers entre comme quand suis sommes êtes sont avons avez ont vais vas veux peux fait faire être etre avoir ' +
+      'aime aimes aimer amour cœur coeur vie nuit jour ciel soleil lune étoile etoile étoiles etoiles vent pluie ' +
+      'lumière lumiere ensemble maintenant demain hier alors même meme belle doux douce voix monde yeux rêve reve chanson'),
+    ro: wordSet('eu el ea noi voi ei ele meu mea mei mele tău tau său sau nostru noastră noastra unui unei niște niste ' +
+      'în din prin cu fără fara pentru spre sub peste după dupa lângă langa până pana dar ori că să dacă daca ' +
+      'când cand cum unde cine care nu mai foarte doar tot toată toata toate toți nimic niciodată mereu acum aici ' +
+      'acolo sunt ești esti este suntem avem vreau vrei vrea iubesc iubire iubirea dragoste inimă inima viață viata ' +
+      'noapte soare lună luna stele vânt vant ploaie lumină lumina împreună impreuna astăzi astazi mâine maine ' +
+      'suflet cer ochi lume cântec cantec totdeauna tine mine bine'),
+    fil: wordSet('ang ng mga nang sa kay kina nina ko mo niya namin natin ninyo nila ako ikaw siya kami tayo kayo sila ' +
+      'akin iyo kanya ito iyan iyon dito diyan doon hindi wala walang mayroon meron pero ngunit subalit dahil kasi ' +
+      'kung kapag upang po opo rin din raw daw lang lamang muna sana palagi lagi lahat bawat mahal kita puso buhay ' +
+      'langit mundo araw gabi awit kanta sinta bituin luha panaginip'),
+    id: wordSet('aku saya kamu kalian kau engkau dia kita kami mereka ini itu sini situ sana yang dan atau tapi tetapi ' +
+      'jika kalau bila ketika saat waktu di ke dari pada dalam atas bawah dengan tanpa untuk bagi tentang seperti ' +
+      'sampai hingga tidak tak bukan belum jangan sudah telah sedang akan masih lagi pernah selalu sangat paling ' +
+      'lebih semua setiap hanya cuma ada jadi tahu mau ingin bisa karena saja aja banget enggak nggak gak udah ' +
+      'gimana kenapa mengapa bagaimana siapa cinta sayang rindu kasih hati hidup mati dunia langit malam hari ' +
+      'bintang mimpi mata jalan lagu suara indah sendiri bersama bahagia percaya selamanya'),
+    ms: wordSet('aku saya awak anda kau engkau dia kita kami mereka ini itu sini situ sana yang dan atau tapi tetapi ' +
+      'jika kalau bila ketika masa di ke dari daripada kepada pada dalam dengan tanpa untuk bagi tentang seperti ' +
+      'macam sampai hingga tidak tak bukan belum jangan sudah telah sedang akan masih lagi pernah selalu sangat ' +
+      'paling lebih semua setiap hanya sahaja hendak nak boleh kerana sebab selepas sebelum takkan cinta sayang ' +
+      'rindu kasih hati hidup mati dunia langit malam hari bintang mimpi lagu suara indah sendiri bersama gembira ' +
+      'seronok cantik bercakap tengok sekejap'),
+    eo: wordSet('kaj estas estis estos estus esti mi vi li ŝi sxi ĝi gxi ni ili mia via lia ŝia sxia nia ilia min vin ' +
+      'lin ŝin ĝin nin ilin sed ĉar cxar kvankam tamen do nur ankaŭ ankaux jam ankoraŭ ankoraux ĉiam cxiam neniam ' +
+      'kiel tiel kio tio ĉio cxio nenio kiu tiu ĉiu cxiu kie tie ĉie cxie kiam tiam kun sen por pri tra trans ' +
+      'inter super sub antaŭ antaux post dum ĝis gxis amo amas koro vivo mondo nokto suno kanto kantas kune'),
+    vi: wordSet('anh yêu yeu người nguoi trong không khong những nhung mình minh được duoc như nhu của cua một ' +
+      'ngày ngay đêm buồn nhớ thương thuong nhiều nhieu lắm ơi với khi đã sẽ đang còn mãi đời trời mắt ' +
+      'môi mưa gió nắng hát tình nghia nguyen nghe nho nha nhe nhin nhau phai chieu chuyen truoc trang'),
+    ru: wordSet('привет любовь душа сердце солнце небо земля вода зима весна звезда мечта глаза слова когда тогда всегда ' +
+      'только очень снова тихо вечно можно нужно рядом много поздно знаю люблю помню верю спасибо сегодня конечно ' +
+      'дорога надежда свобода красивый любимый хорошо далеко высоко тишина человек говорю ничего lyubov privet ' +
+      'serdtse solntse tebya menya kogda tolko vsegda navsegda zhizn pesnya'),
+    uk: wordSet('привіт дякую україна життя серце сонце вітер місто пісня кохання щастя радість надія зірка місяць ' +
+      'ранок вечір сьогодні вчора тепер зараз завжди ніколи разом дитина людина друзі дуже треба можна буде ' +
+      'немає співаю чекай прощай що як чи він вона вони це але або коли де мій')
+  };
+  var ID_SPECIFIC = wordSet('kamu kalian bisa karena saja aja banget enggak nggak gak udah gimana kenapa mengapa bagaimana dimana kemana ingin pengen cuma harus butuh bicara bilang melihat mendengar merasa bahagia selamanya');
+  var MS_SPECIFIC = wordSet('awak anda kerana sahaja hendak nak takkan macam dekat sebab selepas sebelum daripada kepada bercakap cakap tengok nampak seronok gembira cantik bilik kereta sekejap');
+
+  function decomposeByRegex(word, stepFn) {
+    var n = word.length, memo = new Int8Array(n + 1);
+    function dfs(pos, count) {
+      if (pos === n) return count;
+      if (memo[pos] === -1) return 0;
+      var nexts = stepFn(word, pos);
+      for (var i = 0; i < nexts.length; i++) {
+        var r = dfs(nexts[i], count + 1);
+        if (r > 0) return r;
+      }
+      memo[pos] = -1;
+      return 0;
+    }
+    return n >= 2 && n <= 24 ? dfs(0, 0) : 0;
+  }
+
+  function isPinyinStem(s) {
+    return PINYIN.has(s) || (s.length > 2 && s.charAt(s.length - 1) === 'r' && PINYIN.has(s.slice(0, -1)));
+  }
+
+  function decomposePinyin(word) {
+    var w = word.toLowerCase().replace(/ü/g, 'v').replace(/u:/g, 'v');
+    if (!/^[a-zv1-5']+$/.test(w)) return 0;
+    var parts = w.split("'").filter(Boolean), total = 0;
+    for (var p = 0; p < parts.length; p++) {
+      var c = decomposeByRegex(parts[p], function (str, pos) {
+        var out = [];
+        for (var len = Math.min(7, str.length - pos); len >= 1; len--) {
+          var sub = str.slice(pos, pos + len);
+          var stem = sub.replace(/[1-5]$/, '');
+          if (stem && isPinyinStem(stem)) out.push(pos + len);
+        }
+        return out;
+      });
+      if (!c) return 0;
+      total += c;
+    }
+    return total;
+  }
+
+  function decomposeRomaji(word) {
+    var w = word.toLowerCase();
+    if (!/^[a-z\-]+$/.test(w) || /l/.test(w.replace(/cl/g, ''))) return 0;
+    return decomposeByRegex(w, function (str, pos) {
+      var out = [];
+      for (var len = Math.min(5, str.length - pos); len >= 1; len--) {
+        var sub = str.slice(pos, pos + len);
+        if (sub === 'n' && pos + 1 < str.length && /[aiueoy]/.test(str.charAt(pos + 1))) continue;
+        if (ROMAJI_MORA_RE.test(sub)) out.push(pos + len);
+      }
+      return out;
     });
-    if (pinyin.length >= 2 && pinyin.length >= words.length * 0.8 && distinctPinyin) return 'zh';
-    var common = lyrics.filter(function (s) { return /^(?:I|I'm|I'll|I've|don't|can't|the|you|your|my|it's|love|and|with|for|of)$/i.test(s); });
-    if (common.length >= 2 || lyrics.some(function (s) { return /^[a-z][a-z'’]*#[1-9]\d*$/i.test(s); })) return 'en';
-    if (lyrics.indexOf('+') >= 0 && lyrics.some(function (s) {
-      if (/^[a-z]+(?:ing|tion|ness|ful)$/i.test(s)) return true;
-      if (!NSG.g2p || !root.NSG_DICT || !root.NSG_DICT.en || !/^[a-z][a-z'’]{2,}$/i.test(s)) return false;
-      var reading = NSG.g2p(s, 'en')[0];
-      return reading && reading.roman !== '(规则推导)';
-    })) return 'en';
+  }
+
+  function decomposeKoRoman(word) {
+    var w = word.toLowerCase();
+    if (!/^[a-z]+$/.test(w) || /[fvqxz]/.test(w)) return 0;
+    return decomposeByRegex(w, function (str, pos) {
+      var out = [];
+      for (var len = Math.min(7, str.length - pos); len >= 1; len--) {
+        if (KO_ROM_SYL_RE.test(str.slice(pos, pos + len))) out.push(pos + len);
+      }
+      return out;
+    });
+  }
+
+  function extractLyricFeatures(notes) {
+    var origWords = [], words = [], origSyllables = [], syllables = [], timedSyllables = [];
+    var hintEn = 0, hintAsaxi = 0, hasPlus = false, hasIndexed = false;
+    var vcvKana = 0, vcvRomaji = 0, arpasing = 0;
+    var pendingOrig = '', pendingLow = '', prevBase = '', prevIdx = 0;
+    function flushPending() {
+      if (pendingOrig) {
+        origWords.push(pendingOrig);
+        words.push(pendingLow);
+        pendingOrig = '';
+        pendingLow = '';
+      }
+    }
+    for (var i = 0; i < (notes || []).length; i++) {
+      var n = notes[i];
+      if (!n || n.rest || n.slur) { flushPending(); continue; }
+      var rawVal = n.lyric !== undefined ? n.lyric : (n.lyrics !== undefined ? n.lyrics :
+        (n.Lyric !== undefined ? n.Lyric : (n.ly !== undefined ? n.ly : (n.rom !== undefined ? n.rom : ''))));
+      var raw = cleanLyric(rawVal).trim();
+      if (!raw) { flushPending(); continue; }
+      var bracket = raw.match(/\[([^\]]*)\]/);
+      if (bracket) {
+        var hint = bracket[1].trim();
+        if (/^en\//i.test(hint)) hintEn++;
+        else if (/^asa\//i.test(hint)) hintAsaxi++;
+        else {
+          var hToks = hint.toLowerCase().split(/\s+/).filter(Boolean);
+          if (hToks.length >= 2 && hToks.every(function (t) { return ARP_SYMS.has(t.replace(/[0-2]$/, '')); }) &&
+              hToks.some(function (t) { return ARP_VOWEL_OR_SPEC.test(t); })) hintEn++;
+        }
+        raw = raw.replace(/\s*\[[^\]]*\]/g, '').trim();
+        if (!raw) continue;
+      }
+      if (raw === '+') { hasPlus = true; continue; }
+      if (slurMark(raw) || /^(?:R|rest|SP|AP|br[1-5]?|pau|sil|休止|休止符)$/.test(raw) ||
+          /^(?:rest|sp|ap|br[1-5]?|pau|sil)$/i.test(raw)) {
+        flushPending();
+        continue;
+      }
+      // Check UTAU VCV (Kana & Romaji) and Arpasing multi-phone cells before splitting whitespace.
+      var mVcvKana = raw.match(/^(?:[-aiueonN]|[あいうえおん])\s+([\u3041-\u3096\u30a1-\u30fa]+)[↑↓]?$/);
+      if (mVcvKana) { vcvKana++; raw = mVcvKana[1]; }
+      else {
+        var mVcvRom = raw.match(/^([-aiueonN])\s+([a-z]{1,4})[↑↓]?$/i);
+        if (mVcvRom && ROMAJI_MORA_RE.test(mVcvRom[2].toLowerCase())) {
+          vcvRomaji++;
+          raw = mVcvRom[2];
+        } else if (/^-?\s*[a-z]{1,2}[0-2]?(?:\s+[a-z]{1,2}[0-2]?)+\s*-?$/i.test(raw)) {
+          var arpToks = raw.replace(/^-+|-+$/g, '').trim().toLowerCase().split(/\s+/);
+          if (arpToks.length >= 2 && arpToks.length <= 4 &&
+              arpToks.every(function (t) { return ARP_SYMS.has(t.replace(/[0-2]$/, '')); }) &&
+              arpToks.some(function (t) { return ARP_VOWEL_OR_SPEC.test(t); })) {
+            arpasing++;
+            flushPending();
+            continue;
+          }
+        }
+      }
+      var mIdx = raw.match(/^(.+?)#([1-9]\d*)$/);
+      if (mIdx) {
+        hasIndexed = true;
+        var base = mIdx[1].trim(), idxNum = +mIdx[2];
+        if (idxNum > 1 && base === prevBase && idxNum >= prevIdx) { prevIdx = idxNum; continue; }
+        prevBase = base; prevIdx = idxNum;
+        raw = base;
+      } else { prevBase = ''; prevIdx = 0; }
+
+      var leadJoin = /^[-+]/.test(raw) && raw.length > 1;
+      var trailJoin = /[-+]$/.test(raw) && raw.length > 1;
+      var clean = raw.replace(/^[-+]+|[-+]+$/g, '').trim();
+      if (!clean) continue;
+      var dir = n.wordJoinDirection || '';
+      var joinsPrev = leadJoin || dir === 'left' || dir === 'middle' || (!dir && !!n.wordJoin && !!pendingOrig);
+      var joinsNext = trailJoin || dir === 'right' || dir === 'middle' || (!dir && !!n.wordJoin && !joinsPrev);
+
+      var nfc = clean.normalize('NFC');
+      var parts = nfc.split(/\s+/).filter(Boolean);
+      if (parts.length > 1) {
+        flushPending();
+        for (var p = 0; p < parts.length; p++) {
+          var pw = parts[p].replace(/^[,.;:!?¡¿"“”«»()（）「」『』]+|[,.;:!?¡¿"“”«»()（）「」『』]+$/g, '');
+          if (!pw) continue;
+          origWords.push(pw); words.push(pw.toLowerCase());
+          origSyllables.push(pw); syllables.push(pw.toLowerCase());
+        }
+        continue;
+      }
+      var tok = nfc.replace(/^[,.;:!?¡¿"“”«»()（）「」『』]+|[,.;:!?¡¿"“”«»()（）「」『』]+$/g, '');
+      if (!tok) { flushPending(); continue; }
+      var low = tok.toLowerCase();
+      origSyllables.push(tok);
+      syllables.push(low);
+      var startBeat = Number.isFinite(n.start) ? n.start : (Number.isFinite(n.on) ? n.on / 480 : NaN);
+      var durBeat = Number.isFinite(n.dur) ? n.dur : NaN;
+      timedSyllables.push({ low: low, start: startBeat, end: startBeat + durBeat, joined: joinsPrev || joinsNext });
+
+      if (joinsPrev && pendingOrig) {
+        pendingOrig += tok;
+        pendingLow += low;
+      } else {
+        flushPending();
+        pendingOrig = tok;
+        pendingLow = low;
+      }
+      if (!joinsNext) flushPending();
+    }
+    flushPending();
+
+    // Build 2-, 3-, and 4-syllable adjacent concatenations for unhyphenated syllable-per-note scores (MIDI/VSQX/UST/Ufdata).
+    var adj = [], adj4 = [];
+    for (var j = 0; j < timedSyllables.length - 1; j++) {
+      var a = timedSyllables[j], b = timedSyllables[j + 1];
+      if (a.joined || a.low.length > 5 || b.low.length > 5) continue;
+      if (!/^[a-z\u00c0-\u024f\u1e00-\u1eff]+$/i.test(a.low) || !/^[a-z\u00c0-\u024f\u1e00-\u1eff]+$/i.test(b.low)) continue;
+      if (Number.isFinite(a.end) && Number.isFinite(b.start) && (b.start - a.end > 0.55 || b.start < a.start)) continue;
+      var ab = a.low + b.low;
+      if (ab.length >= 4) adj.push(ab);
+      if (j + 2 < timedSyllables.length) {
+        var c = timedSyllables[j + 2];
+        if (!b.joined && c.low.length <= 5 && /^[a-z\u00c0-\u024f\u1e00-\u1eff]+$/i.test(c.low) &&
+            (!Number.isFinite(b.end) || !Number.isFinite(c.start) || (c.start - b.end <= 0.55 && c.start >= b.start))) {
+          var abc = ab + c.low;
+          if (abc.length >= 5) adj.push(abc);
+          if (j + 3 < timedSyllables.length) {
+            var d = timedSyllables[j + 3];
+            if (!c.joined && d.low.length <= 4 && /^[a-z]+$/.test(abc) && /^[a-z]+$/.test(d.low) &&
+                (!Number.isFinite(c.end) || !Number.isFinite(d.start) || (d.start - c.end <= 0.55 && d.start >= c.start))) {
+              adj4.push(abc + d.low);
+            }
+          }
+        }
+      }
+    }
+    return {
+      origWords: origWords, words: words, origSyllables: origSyllables, syllables: syllables, adj: adj, adj4: adj4,
+      hintEn: hintEn, hintAsaxi: hintAsaxi, hasPlus: hasPlus, hasIndexed: hasIndexed,
+      vcvKana: vcvKana, vcvRomaji: vcvRomaji, arpasing: arpasing
+    };
+  }
+
+  function guessLyricLanguage(notes) {
+    if (!Array.isArray(notes) || !notes.length) return undefined;
+    var feat = extractLyricFeatures(notes);
+    if (feat.hintAsaxi > 0) return 'asaxi';
+    if (feat.hintEn > 0) return 'en';
+    if (feat.vcvKana > 0) return 'ja';
+    if (!feat.syllables.length && feat.arpasing >= 2) return 'en';
+    if (!feat.words.length) return undefined;
+
+    var joinedAll = feat.origWords.join(' ');
+    // 1. Dedicated non-Latin scripts
+    if (/[\uf8d0-\uf8e9]/.test(joinedAll)) return 'tlh';
+    if (/[\ue021-\ue02f\ue031-\ue03f\ue041-\ue08d\ue090-\ue09d\ue0a0-\ue0ad]/.test(joinedAll)) return 'xdi8';
+    if (/[\u0e01-\u0e5b]/.test(joinedAll)) return 'th';
+
+    var hangulCount = (joinedAll.match(/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/g) || []).length;
+    // Exclude '・' (U+30FB) and 'ー' (U+30FC) from Kana detection so Chinese scores using 'ー' as slur are not misread as Japanese.
+    var kanaMatches = joinedAll.match(/[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fd-\u30ff\u31f0-\u31ff\uff66-\uff9f]/g) || [];
+    var kanaCount = kanaMatches.length;
+    if (hangulCount > 0 && hangulCount >= kanaCount) return 'ko';
+
+    var cjkChars = joinedAll.match(/[\u3400-\u9fff\u3007]|\ud840[\udc00-\udfff]|[\ud841-\ud887][\udc00-\udfff]|\ud888[\udc00-\udfaf]/g) || [];
+    var hanCount = cjkChars.length;
+    var cjkStream = cjkChars.join('');
+    var zhGramCount = (cjkStream.match(/[我你他她们們了在不这這那着著过過吗嗎呢吧把被让讓给給很都也就还還要会會说說对對没沒]/g) || []).length;
+
+    if (kanaCount > 0) {
+      var noCount = (joinedAll.match(/の/g) || []).length;
+      // Guard Chinese internet style "我の心" where 'の' is the sole kana surrounded by Mandarin grammar.
+      if (!(kanaCount === noCount && hanCount >= 4 && noCount <= hanCount * 0.25 && zhGramCount >= 1)) {
+        return 'ja';
+      }
+    }
+
+    var cyrMatches = joinedAll.match(/[\u0400-\u04ff]/g) || [];
+    if (cyrMatches.length > 0 && cyrMatches.length >= hanCount) {
+      var cyrLower = joinedAll.toLowerCase().normalize('NFC');
+      var ukScore = ((cyrLower.match(/[іїєґ]/g) || []).length * 6) +
+        ((cyrLower.match(/[бпвмфжчшщр]['’ʼ][яєюї]/g) || []).length * 5);
+      var ruScore = (cyrLower.match(/[ыэъё]/g) || []).length * 6;
+      feat.words.forEach(function (w) {
+        var cw = w.replace(/\u0301/g, '');
+        if (VOCAB.uk.has(cw)) ukScore += 3;
+        if (VOCAB.ru.has(cw)) ruScore += 3;
+      });
+      return ukScore > ruScore ? 'uk' : 'ru';
+    }
+
+    var latinWords = feat.words.filter(function (w) { return /[a-z\u00c0-\u024f\u1e00-\u1eff]/i.test(w); });
+    if (hanCount > 0 && hanCount * 2 >= latinWords.length) {
+      // Hakka first-person pronoun 𠊎 (U+2028E) / 𫣆 (U+2B8C6).
+      if (/\ud840\ude8e|\ud86e\udcc6/.test(cjkStream)) return 'hak';
+      var yueScore = (cjkStream.match(/[嘅咗啲冇佢哋喺嚟睇諗嘢咁噉㗎啩喎噃嚿唞喐噏啱嚫乜畀]/g) || []).length * 3.2;
+      var mWu = cjkStream.match(/唔/g) || [];
+      if (mWu.length >= 2) yueScore += mWu.length * 2.5;
+      else if (mWu.length === 1 && /唔[好知該该係系會会使想得明通同愛爱去要洗緊紧]/.test(cjkStream)) yueScore += 3.5;
+      var haiClean = cjkStream.replace(/[關关聯联維维干世直嫡派體体譜谱]係|係統/g, '');
+      yueScore += (haiClean.match(/係/g) || []).length * 2.5;
+      yueScore += (cjkStream.match(/點解|点解|邊個|边个|邊度|边度|呢度|嗰度|呢個|嗰個|聽日|听日|琴日|尋日|屋企|傾偈|倾偈|仲有|仲未|仲係|即係|即系|定係|定系|唔該|唔该|唔好|唔知/g) || []).length * 4;
+
+      var nanScore = (cjkStream.match(/\ud84c\udf50|\ud869\udf36|\ud861\udc68|[佇佮]/g) || []).length * 4;
+      var wuMinnan = cjkStream.replace(/毋庸|缺毋/g, '');
+      nanScore += (wuMinnan.match(/[毋呣]/g) || []).length * 3;
+      var meiMinnan = cjkStream.replace(/[分联聯挥揮]袂/g, '');
+      nanScore += (meiMinnan.match(/袂/g) || []).length * 3;
+      var longMinnan = cjkStream.replace(/[拉靠合聚]攏/g, '');
+      nanScore += (longMinnan.match(/攏/g) || []).length * 2.5;
+      nanScore += (cjkStream.match(/毋知|毋通|毋免|毋是|呣知|呣通|呣免|袂記|袂记|袂當|袂当|袂曉|袂晓|按怎|啥物|佗位|歹勢|歹势|目屎|規暝|规暝|\ud861\udc68迌|查某|查埔|稀微|家己/g) || []).length * 4;
+
+      var jaKanjiScore = ((cjkStream.match(/[込匂畑峠辻凪枠躾働雫凧]/g) || []).length * 3.5) +
+        ((cjkStream.match(/[桜駅気黒変楽帰聴顔様続読訳伝転軽絵緑縁戻涙渇渋満瀬獣発砕穂穏竜粋経薬蛍覚観証謡譲踊遅郷酔釈鉄鉱録関険隠雑頼頬駆騒験髪鶏黙齢]/g) || []).length * 2.2) -
+        zhGramCount * 4;
+
+      if (yueScore >= 3 && yueScore >= nanScore) return 'yue';
+      if (nanScore >= 3) return 'nan';
+      if (jaKanjiScore >= 4) return 'ja';
+      // Sichuanese (zh-x-sichuan) and Hanzi-written Teochew/Xdi8 are indistinguishable from Mandarin text; resolve to zh.
+      return 'zh';
+    }
+
+    // 2. Latin-script analysis
+    if (feat.arpasing >= 2 && feat.arpasing >= (feat.syllables.length + feat.arpasing) * 0.4) return 'en';
+    if (feat.vcvRomaji >= 3 && feat.vcvRomaji >= feat.syllables.length * 0.45) return 'ja';
+
+    // Pure vocalise ("a", "la", "o", "na", "mm", "ah") carries no reliable language identity.
+    var nonVocalise = feat.syllables.filter(function (s) {
+      return !/^(?:a{1,4}|ah+|o{1,4}|oh+|u{1,4}|uh+|la+|na+|da+|ba+|pa+|mm+|hm+)$/.test(s);
+    });
+    if (!nonVocalise.length) return undefined;
+
+    var sylCount = feat.syllables.length;
+    var wordCount = feat.words.length;
+
+    // 2a. Specialized dialectal & conlang romanizations with unambiguous markers
+    var hakToneMarks = feat.origSyllables.filter(function (s) { return /^[a-zê]+[ˊˇˋ]$/i.test(s); }).length;
+    if (hakToneMarks >= 2 || (hakToneMarks === 1 && sylCount <= 3)) return 'hak';
+    var hakValid = 0, hakExcl = 0;
+    feat.syllables.forEach(function (s) {
+      if (/^(?:ng|[bpmfvdtnlgkhzcsjqx])?(?:ii|[aeiou]{1,3})(?:ng|[mnbdg])?[1-8]?$/.test(s)) {
+        hakValid++;
+        if (/(?:ii[bdgmn]?[1-8]?|[aeiou][bdg][48]|^(?:ngai|ngin|ngi)[1-8])$/.test(s)) hakExcl++;
+      }
+    });
+    if (sylCount >= 2 && hakValid >= sylCount * 0.75 && hakExcl >= 2) return 'hak';
+
+    var teoValid = 0, teoExcl = 0;
+    feat.syllables.forEach(function (s) {
+      if (/^(?:bh|gh|ng|[bpmdtnlgkhzcrs])?[aeiouê]{1,3}(?:ng|[mbgn])?h?[1-8]?$/.test(s)) {
+        teoValid++;
+        if (/^(?:bh|gh)[aeiouê]+h?[1-8]?$|^[bpmdtnlgkhzcrs]?[aeiou]*ê[aeiou]*[mbgn]?h?[1-8]$/.test(s)) teoExcl++;
+      }
+    });
+    if (sylCount >= 2 && teoValid >= sylCount * 0.75 && teoExcl >= 2) return 'nan-x-teochew';
+
+    // Shidinn (Xdi8) chat alphabet: digits 4/5/7 as initials, 1/2/3/6/8 as vowelless or mid-word finals, or mid-word uppercase finals.
+    var xdiHits = 0;
+    feat.origWords.forEach(function (w) {
+      if (/^(?:br[1-5]?|AP|SP)$/i.test(w)) return;
+      if (/^[\^~⇧⇩][a-zA-Z1-8]+$/.test(w) || /^xdi8$/i.test(w) ||
+          /^[457][a-zA-Z1-8]+$/.test(w) || /^[a-zA-Z]+[12368][a-zA-Z]+$/.test(w) ||
+          /^(?:[DHNFB457][iu]?|[bpmwjqxynzsrldtgkhvfc])[12368]$/.test(w) ||
+          /^(?:[bpmwjqxynzsrldtgkhvfc][iu]?[EAYLTV]|[DHNFB][iu]?[EAYL62T83V1])$/.test(w) && !/^[A-Z]+$/.test(w)) xdiHits++;
+    });
+    if (xdiHits >= 2 || (xdiHits === 1 && wordCount <= 2 && /^xdi8$|^[\^~⇧⇩]/.test(feat.origWords[0]))) return 'xdi8';
+
+    // Klingon Latin orthography: mid-word/final case-sensitive D/H/I/Q/S, Q without u, tlh trigraph, and glottal stop '.
+    var tlhScore = 0, tlhValid = 0;
+    feat.origWords.forEach(function (w) {
+      if (/^[a-zA-Z'’‘ʼʔ-]+$/.test(w)) tlhValid++;
+      if (/(?:^|[aeiouI'-])tlh|tlh(?:[aeiouI'-]|$)/i.test(w) && !/(?:athl|irthl)/i.test(w)) tlhScore += 5;
+      if (/(?:[a-z'][IDHQS]|^Q(?!u)[a-zI'])/.test(w) && !/^[A-Z0-9'-]+$/.test(w)) {
+        tlhScore += /['’‘ʼʔ]/.test(w) ? 5 : 3;
+      }
+      if (/^(?:tlhIngan|Qapla'|SuvwI'|bI'reS|HIja'|ghobe'|nuqneH|majQa'|petaQ|qaleghneS|jIH|maH|SoH|ghaH|chaH)$/.test(w)) tlhScore += 6;
+    });
+    if (tlhScore >= 5 && tlhValid >= wordCount * 0.6) return 'tlh';
+
+    // Asaxi orthography: distinctive å/ő/ů/ŋ/ŕ and Asaxi vowel/consonant diacritics.
+    var asaxiScore = ((joinedAll.match(/[åőůŋŕ]/gi) || []).length * 4) +
+      ((joinedAll.match(/shivënwë|wë\b|\bnå\b|\bxë\b|\bshě/gi) || []).length * 4);
+    if (asaxiScore > 0) asaxiScore += (joinedAll.match(/[ăěỏýśńë]/gi) || []).length * 1.5;
+    if (asaxiScore >= 4) return 'asaxi';
+
+    // 2b. Unified multi-language scoring across European, Austronesian, Conlang, and Asian Romanizations
+    var scores = Object.create(null);
+    function add(lang, pts) { if (pts) scores[lang] = (scores[lang] || 0) + pts; }
+
+    var lowAll = feat.words.join(' ');
+    // Diacritics (carefully disambiguated: â/ê/ô/ă belong to Romance unless Vietnamese-exclusive markers appear)
+    var viExcl = (lowAll.match(/[ơưđ\u1ea0-\u1ef9]/g) || []).length;
+    if (viExcl) add('vi', viExcl * 8);
+    add('eo', (lowAll.match(/[ĉĝĥĵŝŭ]/g) || []).length * 8);
+    add('pl', (lowAll.match(/[ąćęł]/g) || []).length * 8 + (lowAll.match(/[ńśźż]/g) || []).length * 5);
+    add('ro', (lowAll.match(/[șțşţ]/g) || []).length * 8);
+    var breveA = (lowAll.match(/ă/g) || []).length;
+    if (breveA) add(viExcl ? 'vi' : 'ro', breveA * 5);
+    var circumAI = (lowAll.match(/[âî]/g) || []).length;
+    if (circumAI) { add('ro', circumAI * 2.5); add('fr', circumAI * 1.8); if (!viExcl) add('pt', (lowAll.match(/â/g) || []).length * 1.5); }
+    add('de', (lowAll.match(/ß/g) || []).length * 9);
+    var umlautAO = (lowAll.match(/[äö]/g) || []).length;
+    if (umlautAO) { add('de', umlautAO * 3.2); add('fi', umlautAO * 3.2); }
+    feat.words.forEach(function (w) {
+      if (/^[nl]ü(?:e)?[1-5]?$/.test(w)) add('zh', 5);
+      else if (/ü/.test(w)) { add('de', 3.5); add('es', 1); add('fr', 1); }
+    });
+    var tildeN = (lowAll.match(/ñ/g) || []).length, invPunct = (joinedAll.match(/[¡¿]/g) || []).length;
+    if (tildeN || invPunct) { add('es', tildeN * 7 + invPunct * 6); add('fil', tildeN * 1.5); }
+    add('pt', (lowAll.match(/[ãõ]/g) || []).length * 8);
+    add('fr', (lowAll.match(/[œæ]/g) || []).length * 8 + (lowAll.match(/[ëïû]/g) || []).length * 3.5);
+    var cedilla = (lowAll.match(/ç/g) || []).length;
+    if (cedilla) { add('fr', cedilla * 4); add('pt', cedilla * 4); }
+    var acuteAIU = (lowAll.match(/[áíú]/g) || []).length;
+    if (acuteAIU) { add('es', acuteAIU * 2.2); add('pt', acuteAIU * 2.2); }
+    var acuteO = (lowAll.match(/ó/g) || []).length;
+    if (acuteO) { add('es', acuteO * 2); add('pt', acuteO * 2); add('pl', acuteO * 2); }
+    var acuteE = (lowAll.match(/é/g) || []).length;
+    if (acuteE) { add('fr', acuteE * 2.2); add('es', acuteE * 1.6); add('pt', acuteE * 1.6); add('it', acuteE * 1.2); }
+    var circumEO = (lowAll.match(/[êô]/g) || []).length;
+    if (circumEO) { add('fr', circumEO * 2.5); add('pt', circumEO * 2.5); if (viExcl) add('vi', circumEO * 1.5); }
+    if (/o[\u0358·]|ⁿ/.test(joinedAll)) add('nan', 12);
+
+    // Orthographic clusters, contractions, elisions & morphology on reconstructed words
+    var euroClusterCount = 0;
+    feat.origWords.forEach(function (ow, idx) {
+      var w = feat.words[idx];
+      if (!w) return;
+      if (ow === 'I') add('en', 2.5);
+      if (/[àèìòù]$/.test(w)) { add('it', w.length > 1 ? 4 : 2.5); if (/[àù]$/.test(w)) add('fr', 2); }
+      if (/^(?:i'm|i'll|i've|i'd|you're|you'll|you've|you'd|we're|we'll|we've|they're|they'll|they've|he's|she's|it's|that's|there's|what's|who's|where's|let's|don't|doesn't|didn't|can't|couldn't|won't|wouldn't|shouldn't|isn't|aren't|wasn't|weren't|haven't|hasn't|hadn't|ain't)$/.test(w)) {
+        add('en', 6); euroClusterCount++;
+      }
+      if (/^(?:j'|qu'|n'|m'|t'|s'|jusqu'|lorsqu'|puisqu')[a-zàâéèêëîïôûùœç]/.test(w)) add('fr', 5.5);
+      else if (/^(?:un'|dell'|nell'|sull'|all')[a-zàéèìíòóùú]/.test(w)) add('it', 5.5);
+      else if (/^(?:l'|d'|c')[a-zàâéèêëîïìòóôûùœç]/.test(w)) { add('fr', 3); add('it', 3); }
+
+      // Onset/coda consonant clusters impossible in Pinyin, Romaji, Korean RR, Jyutping, and Tâi-lô
+      if (/^(?:bl|br|cl|cr|dr|fl|fr|gl|gr|pl|pr|sc|sk|sl|sm|sn|sp|st|sw|tr|tw|wr|kn|scr|spl|spr|str|thr)[a-z]/.test(w) &&
+          !/^br[1-5]?$/.test(w)) {
+        euroClusterCount++;
+        add('en', 1.2);
+      } else if (/(?:nd|nt|nk|st|sk|sp|ld|lt|lk|lp|lf|mp|ct|ft|pt|xt|rd|rt|rk|rm|rn|rl|rs|ght|tch|dge)$/.test(w)) {
+        euroClusterCount++;
+        add('en', 1.2);
+      }
+
+      if (w.length >= 4) {
+        if (/(?:ing|ght|ould|ough|ness|less|ship)$/.test(w)) add('en', 3.2);
+        if (/^(?:wh|th[aeiouy])/.test(w)) add('en', 2);
+        if (/(?:ung|keit|heit|schaft|chen|lein)$/.test(w)) add('de', 3.5);
+        if (/sch|tsch|ck|tz|pf/.test(w)) add('de', 2);
+        if (/aa|ee|ii|oo|uu|yy|ää|öö/.test(w) && !/[bcfqwxz]/.test(w)) add('fi', 2.2);
+        if (/yö|äy|öy/.test(w)) add('fi', 4);
+        if (w.length >= 5 && /(?:ssa|ssä|sta|stä|lla|llä|lta|ltä|ksi|kseen)$/.test(w)) add('fi', 3);
+        if (/szcz|dź|dż|(?:^|[a-z])(?:sz|cz|rz)/.test(w)) add('pl', 2.4);
+        if (/[cghjsu]x/.test(w)) add('eo', 4);
+        if (/(?:oj|ojn|aj|ajn)$/.test(w)) add('eo', 3.5);
+        if (/(?:ción|sión|miento|ando|iendo)$/.test(w)) add('es', 3.5);
+        if (/ll|rr|qu[eiéí]|gu[eiéí]/.test(w)) { add('es', 1.5); if (/qu[eiéí]/.test(w)) { add('fr', 1.2); add('pt', 1.2); } }
+        if (/(?:ção|ções|nho|nha|lho|lha|inho|inha)$/.test(w)) add('pt', 3.8);
+        else if (/nh|lh|ão|ões|ães/.test(w)) add('pt', 2.8);
+        if (/(?:zione|zioni|ggio|ggia|cchio|cchia|ezza)$/.test(w)) add('it', 3.5);
+        else if (/gli|sci[aeou]|cchi|gghi|zz/.test(w)) add('it', 2.4);
+        if (/(?:eaux?|oeu|œu|ouill|eill|aill|ieux|euse|aient)$/.test(w)) add('fr', 3.2);
+        if (/(?:ilor|ului|ești|ește|ează)$/.test(w)) add('ro', 3.5);
+        if (/^(?:mag|nag|pag|ipag|pinag|nakapag|makapag)[a-z]{3,}/.test(w)) add('fil', 3.2);
+        if (/^(?:meng|meny|mem|men|peng|peny|pem|pen|ber|ter)[a-z]{3,}(?:kan|an|i|nya|lah|ku|mu)$/.test(w)) {
+          add('id', 2.8); add('ms', 2.5);
+        }
+      }
+    });
+
+    // Vocabulary hits on reconstructed words + unhyphenated adjacent syllable compounds
+    var vocabLangs = Object.keys(VOCAB);
+    var idSpecHits = 0, msSpecHits = 0;
+    var nonOverlapEnHits = 0;
+    feat.words.forEach(function (w) {
+      var cleanW = w.replace(/^'+|'+$/g, '');
+      if (!cleanW) return;
+      var shortAsciiCv = cleanW.length <= 3 && /^[a-z]+$/.test(cleanW) && (PINYIN.has(cleanW) || ROMAJI_MORA_RE.test(cleanW));
+      for (var k = 0; k < vocabLangs.length; k++) {
+        var lg = vocabLangs[k];
+        if (VOCAB[lg].has(cleanW)) {
+          var wt = cleanW.length <= 2 ? 1.8 : 3.2;
+          if (lg === 'en' && PY_AMBIGUOUS.has(cleanW)) wt = 1.0;
+          else if (lg === 'en') nonOverlapEnHits++;
+          else if (shortAsciiCv) wt = 1.1;
+          add(lg, wt);
+        }
+      }
+      if (ID_SPECIFIC.has(cleanW)) { idSpecHits++; add('id', 2.2); }
+      if (MS_SPECIFIC.has(cleanW)) { msSpecHits++; add('ms', 2.2); }
+      if (cleanW.length >= 5 && /(?:nya|lah|kah|ku|mu)$/.test(cleanW)) {
+        var stem = cleanW.replace(/(?:nya|lah|kah|ku|mu)$/, '');
+        if (VOCAB.id.has(stem)) { add('id', 2.8); add('ms', 2.4); }
+        if (VOCAB.fil.has(stem)) add('fil', 1.5);
+      }
+    });
+
+    var avgWordLen = feat.words.reduce(function (s, w) { return s + w.length; }, 0) / Math.max(1, wordCount);
+    var jaCompoundHits = 0, koCompoundHits = 0, zhCompoundHits = 0;
+    feat.adj.forEach(function (cw) {
+      if (ZH_PINYIN_WORDS.has(cw)) zhCompoundHits++;
+      if (JA_ROMAJI_WORDS.has(cw)) jaCompoundHits++;
+      if (KO_ROM_WORDS.has(cw)) koCompoundHits++;
+      if (avgWordLen <= 4.6 && cw.length >= 5) {
+        for (var k = 0; k < vocabLangs.length; k++) {
+          var lg = vocabLangs[k];
+          if (VOCAB[lg].has(cw)) {
+            add(lg, 2.4);
+            if (lg === 'en') nonOverlapEnHits++;
+          }
+        }
+        if (ID_SPECIFIC.has(cw)) { idSpecHits++; add('id', 1.8); }
+        if (MS_SPECIFIC.has(cw)) { msSpecHits++; add('ms', 1.8); }
+      }
+    });
+    feat.adj4.forEach(function (cw) {
+      if (ZH_PINYIN_WORDS.has(cw)) zhCompoundHits++;
+      if (JA_ROMAJI_WORDS.has(cw)) jaCompoundHits++;
+      if (KO_ROM_WORDS.has(cw)) koCompoundHits++;
+    });
+    if (idSpecHits > msSpecHits) add('id', 1.5);
+    else if (msSpecHits > idSpecHits) add('ms', 2.0);
+    else if (scores.id && scores.id === scores.ms) add('id', 0.5);
+
+    // Optional CMUdict verification when '+' or '#n' word-splitting is present
+    if ((feat.hasPlus || feat.hasIndexed) && euroClusterCount > 0) add('en', 2.5);
+    if (feat.hasPlus && NSG.g2p && root.NSG_DICT && root.NSG_DICT.en) {
+      var enDictHits = feat.words.filter(function (w) {
+        if (!/^[a-z][a-z'’]{3,}$/.test(w) || PY_AMBIGUOUS.has(w)) return false;
+        var r = NSG.g2p(w, 'en')[0];
+        return r && r.roman !== '(规则推导)';
+      }).length;
+      if (enDictHits) add('en', Math.min(10, enDictHits * 2.5));
+    }
+
+    // 2c. Toki Pona closed-lexicon & phonotactic check
+    var tokValid = 0, tokHits = 0, tokCoreHits = 0;
+    feat.words.forEach(function (w) {
+      if (/^[aeijklmnopstuw]+$/.test(w) && /^(?:n+|(?:[jklmnpstw]?[aeiou]n?)+)$/.test(w) && !/(?:ji|ti|wo|wu|nn|nm)/.test(w)) {
+        tokValid++;
+        if (TOKI_PONA_WORDS.has(w)) tokHits++;
+        if (TOKI_PONA_CORE.has(w)) tokCoreHits++;
+      }
+    });
+    if (wordCount >= 3 && tokValid >= wordCount * 0.9 && tokHits >= wordCount * 0.75 &&
+        (tokCoreHits >= 1 || (feat.words.indexOf('li') >= 0 && feat.words.indexOf('e') >= 0))) {
+      add('tok', 16 + tokHits * 2.8);
+    }
+
+    // 2d. Asian Romanization whole-sequence phonotactic & lexical models (Mandarin Pinyin, Japanese Romaji, Korean RR, Jyutping, Tâi-lô)
+    // Exclude non-lexical vocalise fillers ("oh", "ah", "uh", "mm", "hm") from syllable-inventory denominators, and "la+" for Romaji.
+    var VOCALISE_ADLIB_RE = /^(?:ah+|oh+|uh+|mm+|hm+)$/;
+    var lexicalSyls = feat.syllables.filter(function (s) { return !VOCALISE_ADLIB_RE.test(s); });
+    var jaLexicalSyls = lexicalSyls.filter(function (s) { return !/^la+$/.test(s); });
+    var lexCount = lexicalSyls.length, jaLexCount = jaLexicalSyls.length;
+
+    var pyValid = 0, pyToned = 0, pyDistinct = 0, pyParticles = 0, pyCoreGram = 0, pyDecompWords = 0;
+    var jaValid = 0, jaNonPy = 0, jaParticles = 0, jaVocab = jaCompoundHits, jaLetterL = 0, jaNgCoda = 0;
+    var koValid = 0, koDistinct = 0, koBatchim = 0, koStopLatCoda = 0, koVocab = koCompoundHits;
+    var yueValid = 0, yueToned = 0, yueExcl = 0;
+    var nanValid = 0, nanToned = 0, nanExcl = 0;
+
+    lexicalSyls.forEach(function (s) {
+      var pyNorm = s.replace(/ü/g, 'v').replace(/u:/g, 'v');
+      var pyTone = /[1-5]$/.test(pyNorm);
+      var pyStem = pyNorm.replace(/[1-5]$/, '');
+      if (pyStem && isPinyinStem(pyStem)) {
+        pyValid++;
+        if (pyTone) pyToned++;
+        if (!PY_AMBIGUOUS.has(pyStem)) pyDistinct++;
+        if (ZH_PINYIN_PARTICLES.has(pyStem)) pyParticles++;
+        if (ZH_CORE_GRAM.has(pyStem)) pyCoreGram++;
+      } else if (s.length >= 4 && decomposePinyin(pyNorm) >= 2) {
+        pyValid++;
+        pyDecompWords++;
+        if (ZH_PINYIN_WORDS.has(pyStem)) zhCompoundHits++;
+      }
+
+      if (!/^la+$/.test(s)) {
+        if (/l/.test(s.replace(/cl/g, ''))) jaLetterL++;
+        if (/ng[1-8]?$/.test(s)) jaNgCoda++;
+        if (ROMAJI_MORA_RE.test(s)) {
+          jaValid++;
+          var bareMora = s.replace(/-$/, '');
+          if (JA_NON_PINYIN_MORA.has(bareMora)) jaNonPy++;
+          if (JA_PARTICLES.has(bareMora)) jaParticles++;
+        } else if (s.length >= 2 && decomposeRomaji(s) >= 2) {
+          jaValid++;
+          if (JA_ROMAJI_WORDS.has(s)) jaVocab++;
+        }
+      }
+
+      if (KO_ROM_SYL_RE.test(s)) {
+        koValid++;
+        if (KO_DISTINCT_RE.test(s)) koDistinct++;
+        if (/(?:[kpmlt]|ng)$/.test(s) && !/^(?:in|on|an|at|it|up)$/.test(s)) koBatchim++;
+        if (/[kpl]$/.test(s) && !VOCAB.en.has(s)) koStopLatCoda++;
+        if (KO_ROM_WORDS.has(s)) koVocab++;
+      } else if (s.length >= 4 && decomposeKoRoman(s) >= 2) {
+        koValid++;
+        if (/yae|yeo|wae|weo|eo|eu|kk|tt|pp|jj/.test(s)) koDistinct++;
+        if (KO_ROM_WORDS.has(s)) koVocab++;
+      }
+
+      if (JYUTPING_RE.test(s)) {
+        yueValid++;
+        if (/[1-6]$/.test(s)) yueToned++;
+        if (YUE_EXCLUSIVE_RE.test(s) || /6$/.test(s)) yueExcl++;
+      }
+
+      if (TAILO_RE.test(s)) {
+        nanValid++;
+        if (/[1-8]$/.test(s)) nanToned++;
+        if (NAN_EXCLUSIVE_RE.test(s) || /[78]$/.test(s)) nanExcl++;
+      }
+    });
+
+    var pyRatio = lexCount ? pyValid / lexCount : 0;
+    var jaRatio = jaLexCount ? jaValid / jaLexCount : 0;
+    var koRatio = lexCount ? koValid / lexCount : 0;
+    var yueRatio = lexCount ? yueValid / lexCount : 0;
+    var nanRatio = lexCount ? nanValid / lexCount : 0;
+    var lowLexAll = lexicalSyls.join(' ');
+
+    // Mandarin Pinyin scoring: requires high syllable-inventory fit and absence of European consonant clusters
+    if (pyToned >= 2 && pyRatio >= 0.65 && yueExcl === 0 && nanExcl === 0) {
+      add('zh', 18 + pyToned * 3 + pyDistinct * 2);
+    } else if (lexCount >= 2 && pyRatio >= 0.80 && euroClusterCount === 0 &&
+               (pyDistinct >= 1 || zhCompoundHits >= 1 || pyDecompWords >= 1 ||
+                (lexCount >= 4 && pyRatio >= 0.90 && pyCoreGram >= 2 && jaNonPy === 0 && koDistinct === 0 && nonOverlapEnHits === 0) ||
+                (lexCount >= 3 && pyRatio === 1 && lowLexAll === 'wo ai ni'))) {
+      var zhPts = 9 + pyRatio * 6 + pyDistinct * 3.2 + zhCompoundHits * 5 + pyParticles * 0.8;
+      // Guard: if nearly all syllables are also valid English words with non-overlap English hits, dampen Pinyin
+      if (nonOverlapEnHits >= 2 && pyDistinct === 0 && zhCompoundHits === 0) zhPts *= 0.3;
+      add('zh', zhPts);
+    }
+
+    // Cantonese Jyutping scoring
+    if (yueToned >= 2 && yueRatio >= 0.65 && (yueExcl >= 1 || yueToned > pyToned)) {
+      add('yue', 17 + yueToned * 2.8 + yueExcl * 4);
+    } else if (lexCount >= 3 && yueRatio >= 0.80 && euroClusterCount === 0 && yueExcl >= 2 && nonOverlapEnHits === 0) {
+      add('yue', 11 + yueExcl * 3.8 + yueRatio * 4);
+    }
+
+    // Minnan POJ / Tâi-lô scoring
+    if (nanToned >= 2 && nanRatio >= 0.65 && nanExcl >= 1) {
+      add('nan', 17 + nanToned * 2.8 + nanExcl * 4);
+    } else if (lexCount >= 3 && nanRatio >= 0.78 && euroClusterCount === 0 && nanExcl >= 2 && nonOverlapEnHits === 0) {
+      add('nan', 11 + nanExcl * 3.8 + nanRatio * 4);
+    }
+
+    // Japanese Romaji scoring: open CV morae, no 'l', no '-ng', non-Pinyin morae (no/ko/so/to/ki/ra/tsu...) or Japanese words
+    if (jaLexCount >= 2 && jaRatio >= 0.82 && jaLetterL <= Math.floor(jaLexCount * 0.1) && jaNgCoda === 0 && euroClusterCount === 0 &&
+        (jaNonPy >= 2 || jaVocab >= 1 || (jaLexCount >= 4 && jaNonPy >= 1 && jaParticles >= 2))) {
+      add('ja', 11 + jaRatio * 6 + jaNonPy * 2.6 + jaVocab * 5 + jaParticles * 0.9);
+    } else if (jaVocab >= 2 && jaLetterL <= 1 && jaNgCoda === 0) {
+      add('ja', 10 + jaVocab * 5 + jaNonPy * 2);
+    }
+
+    // Korean Romanization scoring: Korean vowel digraphs (eo/eu/yeo/ae/wae/ui), tense onsets (kk/tt/pp/jj), batchim (-k/-p/-l/-m/-ng), and K-pop lexicon
+    if (lexCount >= 2 && koRatio >= 0.78 && euroClusterCount === 0 &&
+        (koDistinct >= 2 || koVocab >= 1 || (koDistinct >= 1 && koBatchim >= 2) || (koStopLatCoda >= 2 && nonOverlapEnHits === 0))) {
+      add('ko', 11 + koRatio * 5 + koDistinct * 3.5 + koVocab * 5.5 + koBatchim * 1.1 + koStopLatCoda * 1.5);
+    } else if (koVocab >= 2 && euroClusterCount <= 1) {
+      add('ko', 10 + koVocab * 5.5 + koDistinct * 3);
+    }
+
+    var bestLang, bestScore = 0;
+    Object.keys(scores).forEach(function (lg) {
+      if (lg === 'zh-x-sichuan') return;
+      if (scores[lg] > bestScore) { bestScore = scores[lg]; bestLang = lg; }
+    });
+    if (bestScore >= 4.0) return bestLang;
     return undefined;
   }
+  IO.guessLyricLanguage = guessLyricLanguage;
+  NSG.guessLyricLanguage = guessLyricLanguage;
   // Preserve phrase boundaries so a leading '+' cannot borrow a word from a
   // different source clip. Lyrics themselves stay editable and reversible.
   var lyricGroupId = 0;
@@ -1148,14 +1918,16 @@
       bpm = num(j.time && j.time.bpm, num(j.tempo, 120));
       tempoList = [{ beat: 0, bpm: bpm }];
     }
-    var tracks = [], res, trackLang;
+    var tracks = [], res, trackLang, inferredTrackLang;
     function pushNotes(ns, tag, ref) {
       ref = ref || {};
       var db = ref.database || {};
-      var lang = importLang(db.languageOverride || db.language) || trackLang || guessLyricLanguage(ns || []);
+      var explicitRefLang = importLang(db.languageOverride || db.language);
+      var lang = explicitRefLang || trackLang || inferredTrackLang || guessLyricLanguage(ns || []);
       var groupNotes = [];
       (ns || []).forEach(function (n) {
         var lyric = n.lyrics || n.lyric || '';
+        var explicitNoteLang = importLang(n.attributes && n.attributes.languageOverride);
         var nSvp = {
           start: (num(n.onset, 0) + num(ref.blickOffset, 0)) / BL,
           dur: Math.max(1 / 64, num(n.duration, BL / 4) / BL),
@@ -1163,7 +1935,8 @@
           vel: Math.round(clamp(num(n.velocity, 100), 1, 127)),
           tag: tag || ''
         };
-        setLyric(nSvp, lyric, 'SVP', importLang(n.attributes && n.attributes.languageOverride) || lang);
+        setLyric(nSvp, lyric, 'SVP', explicitNoteLang || lang);
+        if (explicitNoteLang || explicitRefLang || trackLang) nSvp._explicitLang = true;
         groupNotes.push(nSvp);
         res.push(nSvp);
       });
@@ -1171,26 +1944,49 @@
     }
     var library = {};
     (j.library || []).forEach(function (g) { library[g.uuid] = g; });
+    function resolveGroup(ref, main) {
+      ref = ref || {};
+      return main || library[ref.groupID] || ref;
+    }
     function pushRef(ref, main, name) {
       if (!ref && !main) return;
       ref = ref || {};
-      var group = main || library[ref.groupID] || ref;
+      var group = resolveGroup(ref, main);
       pushNotes(group.notes, name || group.name, ref);
     }
     (j.tracks || []).forEach(function (tr) {
       res = [];
       var db = (tr.mainRef || {}).database || {};
       trackLang = importLang(db.languageOverride || db.language);
+      inferredTrackLang = undefined;
+      if (!trackLang) {
+        var rawUntagged = [];
+        function collectRefUntagged(ref, main) {
+          if (!ref && !main) return;
+          ref = ref || {};
+          var rdb = ref.database || {};
+          if (importLang(rdb.languageOverride || rdb.language)) return;
+          var grp = resolveGroup(ref, main);
+          (grp.notes || []).forEach(function (n) {
+            if (n && !importLang(n.attributes && n.attributes.languageOverride)) rawUntagged.push(n);
+          });
+        }
+        collectRefUntagged(tr.mainRef, tr.mainGroup || tr.group || (tr.notes ? tr : null));
+        (tr.groups || []).forEach(function (ref) { collectRefUntagged(ref, null); });
+        inferredTrackLang = guessLyricLanguage(rawUntagged);
+      }
       pushRef(tr.mainRef, tr.mainGroup || tr.group || (tr.notes ? tr : null), tr.name);
       (tr.groups || []).forEach(function (ref) { pushRef(ref, null, tr.name); });
       var mx = tr.mixer || {};
       var svpVol = mx.gainDecibel !== undefined ? dbToLinear(num(mx.gainDecibel, 0), -80) : 1;
       var svpPan = mx.pan !== undefined ? clamp(num(mx.pan, 0), -1, 1) : 0;
-      tracks.push(assignTrackMix({ name: tr.name, notes: res, lang: trackLang || (res[0] || {}).lang }, svpVol, svpPan, !!mx.mute));
+      var resolvedLang = trackLang || inferredTrackLang || (res.find(function (n) { return n.lang; }) || {}).lang;
+      tracks.push(assignTrackMix({ name: tr.name, notes: res, lang: resolvedLang, _explicitLang: !!trackLang }, svpVol, svpPan, !!mx.mute));
     });
     if (!tracks.length) (j.library || []).forEach(function (g) {
-      res = []; pushNotes(g.notes, g.name);
-      tracks.push({ name: g.name, notes: res, lang: (res[0] || {}).lang });
+      res = []; trackLang = undefined; inferredTrackLang = guessLyricLanguage(g.notes || []);
+      pushNotes(g.notes, g.name);
+      tracks.push({ name: g.name, notes: res, lang: inferredTrackLang || (res[0] || {}).lang, _explicitLang: false });
     });
     if (!tracks.some(function (tr) { return tr.notes.length; })) throw new Error('SVP 中没有找到音符');
     return withImportTracks({ format: 'SVP', tempo: Math.round(bpm * 100) / 100, tempos: tempoList }, tracks);
@@ -1442,7 +2238,24 @@
     var tracks = [];
     j.tracks.forEach(function (tr) {
       if (tr.type !== 'sing' && tr.type !== 'instrument') return;
-      var notes = [], lang = importLang(tr.language);
+      var notes = [], explicitTrackLang = importLang(tr.language), lang = explicitTrackLang;
+      if (!lang && tr.type !== 'instrument') {
+        var rawUntagged = [];
+        (tr.patterns || []).forEach(function (pt) {
+          if (pt.enabled === false || (pt.timeUnit && pt.timeUnit !== 'tick')) return;
+          if (importLang(pt.language)) return;
+          var base = num(pt.pos, 0), clipStart = num(pt.clipPos, 0);
+          var clipEnd = clipStart + num(pt.clipDur, num(pt.dur, Infinity));
+          (pt.notes || []).forEach(function (n) {
+            var start = Math.max(num(n.pos, 0), clipStart, -base);
+            var end = Math.min(num(n.pos, 0) + num(n.dur, 0), clipEnd);
+            if (end > start && !importLang(n.language)) {
+              rawUntagged.push({ start: (base + start) / 480, dur: (end - start) / 480, lyric: n.lyric });
+            }
+          });
+        });
+        lang = guessLyricLanguage(rawUntagged);
+      }
       (tr.patterns || []).forEach(function (pt) {
         if (pt.enabled === false) return;
         if (pt.timeUnit && pt.timeUnit !== 'tick') throw new Error('暂不支持按秒计时的 ACEP 音符片段');
@@ -1454,10 +2267,12 @@
           var start = Math.max(num(n.pos, 0), clipStart, -base);
           var end = Math.min(num(n.pos, 0) + num(n.dur, 0), clipEnd);
           if (end <= start) return;
-          var noteLang = importLang(n.language || pt.language) || lang;
+          var explicitNoteLang = importLang(n.language || pt.language);
+          var noteLang = explicitNoteLang || lang;
           var note = { start: (base + start) / 480, dur: (end - start) / 480,
             pitch: Math.round(num(n.pitch, 60)), vel: 96 };
           setLyric(note, n.lyric, 'ACEP', noteLang);
+          if (explicitNoteLang || explicitTrackLang) note._explicitLang = true;
           if (/#\d+$/.test(note.lyric) && noteLang === 'en') note.wordJoin = true;
           if (noteLang === 'en' && !note.slur && NSG.englishPhones) {
             var phones = NSG.englishPhones(n.syllable || n.freezedDefaultSyllable);
@@ -1476,7 +2291,8 @@
       });
       var aceVol = tr.gain !== undefined ? dbToLinear(num(tr.gain, 0), -80) : 1;
       var acePan = tr.pan !== undefined ? clamp(num(tr.pan, 0), -1, 1) : 0;
-      tracks.push(assignTrackMix({ name: tr.name, notes: notes, lang: lang || (notes[0] || {}).lang }, aceVol, acePan, !!tr.mute));
+      var resolvedLang = lang || (notes.find(function (n) { return n.lang; }) || {}).lang;
+      tracks.push(assignTrackMix({ name: tr.name, notes: notes, lang: resolvedLang, _explicitLang: !!explicitTrackLang }, aceVol, acePan, !!tr.mute));
     });
     if (!tracks.some(function (tr) { return tr.notes.length; })) throw new Error('ACEP 中没有可导入的音符');
     var warn = j.tracks.some(function (tr) { return tr.type === 'audio'; }) ? '伴奏与音频轨未导入' : '';
@@ -1606,14 +2422,31 @@
     if (!NSG.TEMPO && typeof require === 'function') require('./tempo.js');
     var tm = NSG.TEMPO.map({ tempos: tempos }), audioCount = 0;
     var tracks = j.tracks.map(function (tr) {
-      var notes = [], trackLang = tlLanguage(tr.properties);
+      var notes = [], trackLang = tlLanguage(tr.properties), inferredTrackLang;
+      if (!trackLang) {
+        var rawUntagged = [];
+        (Array.isArray(tr.parts) ? tr.parts : []).forEach(function (part) {
+          if (part.type !== 'midi' || tlLanguage(part.properties)) return;
+          var base = num(part.pos, 0), clipStart = j.version < 1 ? 0 : num(part.startOffset, 0);
+          var clipEnd = j.version < 1 ? num(part.dur, 0) : num(part.endOffset, 0);
+          (Array.isArray(part.notes) ? part.notes : []).forEach(function (n) {
+            if (!Number.isFinite(n.pos) || !Number.isFinite(n.dur) || !Number.isFinite(n.pitch)) return;
+            var start = Math.max(n.pos, clipStart, -base), end = Math.min(n.pos + n.dur, clipEnd);
+            if (end > start && !tlLanguage(n.properties)) {
+              rawUntagged.push({ start: (base + start) / 480, dur: (end - start) / 480, lyric: n.lyric });
+            }
+          });
+        });
+        inferredTrackLang = guessLyricLanguage(rawUntagged);
+      }
       (Array.isArray(tr.parts) ? tr.parts : []).forEach(function (part) {
         if (part.type === 'audio') { audioCount++; return; }
         if (part.type !== 'midi') return;
         var base = num(part.pos, 0), clipStart = j.version < 1 ? 0 : num(part.startOffset, 0);
         var clipEnd = j.version < 1 ? num(part.dur, 0) : num(part.endOffset, 0);
         var sourceNotes = Array.isArray(part.notes) ? part.notes : [];
-        var lang = tlLanguage(part.properties) || trackLang || guessLyricLanguage(sourceNotes);
+        var explicitPartLang = tlLanguage(part.properties);
+        var lang = explicitPartLang || trackLang || inferredTrackLang || guessLyricLanguage(sourceNotes);
         var lines = tlPitchLines(part.pitch), vibes = (Array.isArray(part.vibratos) ? part.vibratos : [])
           .filter(function (v) { return Number.isFinite(v.pos) && v.dur > 0 && Number.isFinite(v.dur); })
           .map(function (v) { return { pos: v.pos, dur: v.dur, amplitude: num(v.amplitude, 0),
@@ -1623,9 +2456,11 @@
           if (!Number.isFinite(n.pos) || !Number.isFinite(n.dur) || !Number.isFinite(n.pitch)) return;
           var start = Math.max(n.pos, clipStart, -base), end = Math.min(n.pos + n.dur, clipEnd);
           if (end <= start) return;
-          var noteLang = tlLanguage(n.properties) || lang;
+          var explicitNoteLang = tlLanguage(n.properties);
+          var noteLang = explicitNoteLang || lang;
           var note = { start: (base + start) / 480, dur: (end - start) / 480, pitch: Math.round(n.pitch), vel: 96, vib: 0 };
           setLyric(note, n.lyric, 'TuneLab', noteLang);
+          if (explicitNoteLang || explicitPartLang || trackLang) note._explicitLang = true;
           if (noteLang === 'zh' || !noteLang) nnReading(note, note.lyric, n.pronunciation || '');
           tlNotePitch(note, start, end, base, lines, vibes, part.automations && part.automations.VibratoEnvelope, tm);
           notes.push(note); partNotes.push(note);
@@ -1636,7 +2471,8 @@
       });
       var tlVol = tr.gain !== undefined ? dbToLinear(num(tr.gain, 0), -80) : 1;
       var tlPan = tr.pan !== undefined ? clamp(num(tr.pan, 0), -1, 1) : 0;
-      return assignTrackMix({ name: tr.name, notes: notes, lang: trackLang || (notes[0] || {}).lang }, tlVol, tlPan, !!tr.mute);
+      var resolvedLang = trackLang || inferredTrackLang || (notes.find(function (n) { return n.lang; }) || {}).lang;
+      return assignTrackMix({ name: tr.name, notes: notes, lang: resolvedLang, _explicitLang: !!trackLang }, tlVol, tlPan, !!tr.mute);
     });
     if (!tracks.some(function (tr) { return tr.notes.length; })) throw new Error('TuneLab 工程中没有可导入的音符');
     var warn = 'TuneLab 声库、效果、手工音素及声库自动化暂不转换；未绘制音高处按本地音符重新合成';
@@ -1812,8 +2648,9 @@
         var src = (j.tracks || [])[tracks.length] || {};
         var ustxVol = src.volume !== undefined ? dbToLinear(num(src.volume, 0), -80) : 1;
         var ustxPan = src.pan !== undefined ? clamp(num(src.pan, 0) / 100, -1, 1) : 0;
+        var explicitLang = importLang(src.language) || phonemizerLang(src.phonemizer);
         tracks.push(assignTrackMix({ name: src.track_name || src.name, notes: [],
-          lang: importLang(src.language) || phonemizerLang(src.phonemizer) }, ustxVol, ustxPan, !!src.mute));
+          lang: explicitLang, _explicitLang: !!explicitLang }, ustxVol, ustxPan, !!src.mute));
       }
       return tracks[index];
     }
@@ -1829,6 +2666,23 @@
       });
     }
     if (Array.isArray(j.notes)) addPart({ notes: j.notes }, 0);
+    tracks.forEach(function (trk) {
+      if (trk.lang) return;
+      var pooled = [];
+      parts.forEach(function (entry) {
+        if (entry.track !== trk || !entry.part || !Array.isArray(entry.part.notes)) return;
+        var base = num(entry.part.position, 0);
+        entry.part.notes.slice().sort(function (a, b) {
+          return num(a && a.position, num(a && a.tick, 0)) - num(b && b.position, num(b && b.tick, 0));
+        }).forEach(function (n) {
+          if (!n || typeof n !== 'object') return;
+          var pos = num(n.position, num(n.tick, 0));
+          var dur = num(n.duration, res / 4);
+          pooled.push({ start: (base + pos) / res, dur: Math.max(1, dur) / res, lyric: String(n.lyric === undefined ? 'a' : n.lyric) });
+        });
+      });
+      if (pooled.length) trk.lang = guessLyricLanguage(pooled);
+    });
     var out = [];
     parts.forEach(function (entry) {
       var pt = entry.part;
@@ -1920,10 +2774,22 @@
       if (!last || last.bpm !== bpm) tempoList.push({ beat: beat, bpm: bpm });
     }
     addTempo(settings.tempo);
-    // UST 没有可靠的语种字段。假名可确认日语；纯罗马字沿用界面语种，
-    // 不用英文常见词猜测，免得把拼音 you / wo / mei 等误认作英语。
-    var lang = sections.some(function (s) { return /[\u3040-\u30ff]/.test(s.lyric || ''); }) ? 'ja' :
-      guessLyricLanguage(sections.filter(function (s) { return /[ก-ฮ\u1100-\u11ff\uac00-\ud7a3ăâđêôơư\u1ea0-\u1ef9\u0400-\u04ffąćęłńśźż]/i.test((s.lyric || '').normalize('NFC')); }));
+    // UST 没有可靠的语种字段，先按整轨音符（保留休止符断词与时间间隔）推断音层语种。
+    var ustPreview = [], ustPreviewTick = 0;
+    sections.forEach(function (s) {
+      var len = Number(s.length);
+      if (isFinite(len) && len > 0) {
+        var cl = cleanLyric(s.lyric);
+        ustPreview.push({
+          start: ustPreviewTick / 480,
+          dur: len / 480,
+          lyric: cl,
+          rest: /^(?:R|rest|SP|休止|休止符)$/i.test(cl)
+        });
+        ustPreviewTick += len;
+      }
+    });
+    var lang = guessLyricLanguage(ustPreview);
     sections.forEach(function (s, index) {
       var length = Number(s.length);
       if (!isFinite(length) || length < 0 || s.length === undefined || s.length === '') {
@@ -2228,7 +3094,25 @@
     if (!tempos.length) tempos = [{ beat: 0, bpm: 120 }];
     var audioCount = 0, unsupportedLanguage = false;
     var tracks = j.tracks.map(function (tr) {
-      var notes = [];
+      var notes = [], vprLangMap = { 0: 'ja', 1: 'en', 2: 'ko', 3: 'es', 4: 'zh' };
+      var rawUntagged = [], explicitTrackLang;
+      (Array.isArray(tr.parts) ? tr.parts : []).forEach(function (part) {
+        if (tr.type === 1 || part.wav) return;
+        var base = num(part.pos, 0), clipEnd = num(part.duration, Infinity);
+        var voice = part.voice || {}, ids = part.aiVoice && part.aiVoice.langIDs;
+        var langID = voice.langID;
+        if (langID === undefined && Array.isArray(ids) && ids.length === 1) langID = typeof ids[0] === 'object' ? ids[0].langID : ids[0];
+        if (vprLangMap[langID] && !explicitTrackLang) explicitTrackLang = vprLangMap[langID];
+        (Array.isArray(part.notes) ? part.notes : []).forEach(function (n) {
+          if (!Number.isFinite(n.pos) || !Number.isFinite(n.duration) || !Number.isFinite(n.number) || n.number < 0 || n.number > 127) return;
+          var start = Math.max(0, n.pos, -base), end = Math.min(n.pos + n.duration, clipEnd);
+          var id = n.langID === undefined ? langID : n.langID;
+          if (end > start && id === undefined) {
+            rawUntagged.push({ start: (base + start) / 480, dur: (end - start) / 480, lyric: n.lyric });
+          }
+        });
+      });
+      var inferredTrackLang = rawUntagged.length ? guessLyricLanguage(rawUntagged) : undefined;
       (Array.isArray(tr.parts) ? tr.parts : []).forEach(function (part) {
         if (tr.type === 1 || part.wav) { audioCount++; return; }
         var base = num(part.pos, 0), clipEnd = num(part.duration, Infinity), partNotes = [];
@@ -2245,10 +3129,12 @@
           var start = Math.max(0, n.pos, -base), end = Math.min(n.pos + n.duration, clipEnd);
           if (end <= start) return;
           var id = n.langID === undefined ? langID : n.langID;
-          var lang = { 0: 'ja', 1: 'en', 2: 'ko', 4: 'zh' }[id];
-          if (id !== undefined && !lang) unsupportedLanguage = true;
+          var explicitNoteLang = vprLangMap[id];
+          if (id !== undefined && !explicitNoteLang) unsupportedLanguage = true;
+          var lang = explicitNoteLang || inferredTrackLang;
           var note = { start: (base + start) / 480, dur: (end - start) / 480, pitch: Math.round(n.number), vel: 96, vib: 0 };
           setLyric(note, n.lyric, 'VPR', lang);
+          if (explicitNoteLang) note._explicitLang = true;
           vprNotePitch(note, start, end, pit, pbs);
           // V6 directPitches are per-note cent offsets and take precedence.
           if (Array.isArray(n.directPitches) && n.directPitches.length) {
@@ -2268,7 +3154,8 @@
       });
       var vol = vprStep(vprEvents(tr.volume && tr.volume.events), 0, 0);
       var pan = vprStep(vprEvents(tr.panpot && tr.panpot.events), 0, 0);
-      return assignTrackMix({ name: tr.name, notes: notes, lang: (notes[0] || {}).lang }, dbToLinear(vol / 10, -89), clamp(pan / 64, -1, 1), !!tr.isMuted);
+      var resolvedLang = explicitTrackLang || inferredTrackLang || (notes.find(function (n) { return n.lang; }) || {}).lang;
+      return assignTrackMix({ name: tr.name, notes: notes, lang: resolvedLang, _explicitLang: !!explicitTrackLang }, dbToLinear(vol / 10, -89), clamp(pan / 64, -1, 1), !!tr.isMuted);
     });
     if (!tracks.some(function (tr) { return tr.notes.length; })) throw new Error('VPR 中没有可导入的音符');
     var warn = 'VPR 声库、效果、手工音素、独立颤音、自动演唱及混音自动化暂不转换；未绘制音高处按本地音符重新合成';
@@ -3198,6 +4085,7 @@
         totalVocalRowCount++;
         if (isFollow) vocalFollowLayer++;
         var layer = isFollow ? vocalFollowLayer : 0;
+        var explicitRowLang = langMap[String(row['语种'] || '').trim().toLowerCase()] || importLang(row['语种']);
         var roles = rowSlots(row, '角色');
         if (!roles.length) roles = [''];
         roles.forEach(function (role, slot) {
@@ -3206,10 +4094,11 @@
           if (!vocalBuckets[bKey]) {
             var dispName = splitVocalTracks || slot > 0
               ? ((role || '人声') + (layer > 0 ? (' 和声' + layer) : '') + (slot > 0 ? (' 切换' + slot) : '')) : null;
-            vocalBuckets[bKey] = { name: dispName, role: role, vocalRowCount: 0, notes: [] };
+            vocalBuckets[bKey] = { name: dispName, role: role, vocalRowCount: 0, explicitLang: undefined, notes: [] };
             vocalBucketOrder.push(bKey);
           }
           var bucket = vocalBuckets[bKey];
+          if (explicitRowLang && !bucket.explicitLang) bucket.explicitLang = explicitRowLang;
           bucket.vocalRowCount++;
           seq.forEach(function (n) {
             var src = { row: ri, slot: slot, localStart: n.start };
@@ -3219,6 +4108,7 @@
               pitch: n.pitch, vel: 96, vib: 0, lyric: n.lyric, rest: n.rest,
               dscSource: src
             };
+            if (explicitRowLang && !n.rest) { c.lang = explicitRowLang; c._explicitLang = true; }
             Object.assign(c, rowDynamics(row, slot, n.start, n.dur, rowBeat));
             if (n.slur) c.slur = true;
             if (n.pb) c.pb = rowPoints(n.pb, n.start, n.dur);
@@ -3436,8 +4326,12 @@
     var vocalTracks = vocalBucketOrder.map(function (key) {
       var b = vocalBuckets[key];
       var trSpec = findSpecForRole(b.role);
+      var bLang = b.explicitLang || guessLyricLanguage(b.notes) || 'zh';
+      b.notes.forEach(function (n) { if (!n.rest && !n.lang) n.lang = bLang; });
       return {
         name: b.name || ('人声（' + b.vocalRowCount + ' 行）'),
+        lang: bLang,
+        _explicitLang: !!b.explicitLang,
         notes: b.notes,
         vocalRowCount: b.vocalRowCount,
         timbre: trSpec ? IO.dscTimbre(trSpec) : null
@@ -3452,7 +4346,7 @@
     return {
       format: 'DSC', title: title, tempo: Math.round(tempo * 100) / 100,
       tempos: tempoSegs,
-      lang: langMap[firstVocalRow['语种']] || (/^(fi|eo|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh)$/.test(rowLang) ? rowLang : 'zh'),
+      lang: mainTrack.lang || langMap[firstVocalRow['语种']] || rowLang || 'zh',
       root: root, notes: mainTrack.notes,
       acc: acc.length ? acc : null,
       importTracks: importTracks,
@@ -3636,9 +4530,13 @@
         }
       });
       var t = { name: tr.name || 'Track', notes: out };
+      var multiVocalUf = Array.isArray(score.tracks) &&
+        score.tracks.filter(function (item) { return item && item.type === 'vocal'; }).length > 1;
       // Bake the shared junction/vibrato model so interchange exports keep audible tuning.
       if (tr.type === 'vocal' && NSG.TUNING && NSG.TEMPO) {
-        if (NSG.phonemizeNotes) notes = NSG.phonemizeNotes(notes, score.lang, score.phonemizer);
+        var ufLang = tr.lang || score.lang;
+        var ufPh = tr.phonemizer !== undefined ? tr.phonemizer : (multiVocalUf ? undefined : score.phonemizer);
+        if (NSG.phonemizeNotes) notes = NSG.phonemizeNotes(notes, ufLang, ufPh);
         var tuning = NSG.TUNING, model = tuning.pitchModel(notes, tr.pit), tm = NSG.TEMPO.map(score);
         var samples = new Map(), chainStart = 0;
         notes.forEach(function (n, index) {
@@ -3950,6 +4848,15 @@
     res.importTracks = tracks.map(function (tr, index) {
       tr.name = tr.name || ('轨道 ' + (index + 1));
       tr.notes.sort(function (a, b) { return a.start - b.start; });
+      var isInstOnly = tr.type === 'inst' || (res.format === 'DSC' && tr.vocalRowCount === 0);
+      if (!tr.lang && !isInstOnly && tr.notes.length) {
+        tr.lang = guessLyricLanguage(tr.notes);
+        if (tr.lang) {
+          tr.notes.forEach(function (n) {
+            if (!n.rest && !n.lang) n.lang = tr.lang;
+          });
+        }
+      }
       return tr;
     });
     var first = tracks.filter(function (tr) { return tr.notes.length; })[0];
@@ -3971,6 +4878,7 @@
       notes: tr.notes, acc: keepAcc, selectedTrackName: tr.name, repaired: tr.repaired || 0,
       lang: tr.lang || (tr.notes[0] || {}).lang || res.lang
     });
+    if (tr.phonemizer !== undefined) selected.phonemizer = tr.phonemizer; else delete selected.phonemizer;
     if (tr.timbre) selected.timbre = tr.timbre;
     if (tr.vol !== undefined) selected.vol = tr.vol; else delete selected.vol;
     if (tr.pan !== undefined) selected.pan = tr.pan; else delete selected.pan;
@@ -4148,8 +5056,7 @@
     if (p !== ch.end) throw new Error('VSP 音符数量与区块长度不匹配');
     if (!noteCount) throw new Error('VSP 中没有可导入的音符');
     tracks.forEach(function (tr) {
-      var lyrics = tr.notes.map(function (n) { return n.lyric; }).join('');
-      tr.lang = guessLyricLanguage(tr.notes) || (KANA_RE.test(lyrics) ? 'ja' : /[\u3400-\u9fff]/.test(lyrics) ? 'zh' : undefined);
+      tr.lang = guessLyricLanguage(tr.notes);
       if (tr.lang) tr.notes.forEach(function (n) { n.lang = tr.lang; });
       groupLyrics(tr.notes);
     });
@@ -4286,12 +5193,33 @@
       });
     }
     if (res.importTracks) {
-      res.importTracks.forEach(function (tr) { tr.repaired = repairNotes(tr.notes); });
+      res.importTracks.forEach(function (tr) {
+        tr.repaired = repairNotes(tr.notes);
+        if (!res.project && tr.repaired > 0 && !tr._explicitLang) {
+          var repLang = guessLyricLanguage(tr.notes);
+          if (repLang) {
+            tr.lang = repLang;
+            tr.notes.forEach(function (n) {
+              if (!n.rest && !n._explicitLang) n.lang = repLang;
+            });
+          }
+        }
+      });
       var current = res.importTracks.filter(function (tr) { return tr.notes === res.notes; })[0];
-      if (current && current.repaired) res.repaired = current.repaired;
+      if (current && current.repaired) {
+        res.repaired = current.repaired;
+        if (!res.project && current.lang) res.lang = current.lang;
+      }
       if (res.project) res.repaired = res.importTracks.reduce(function (sum, tr) { return sum + tr.repaired; }, 0);
     } else if (res.notes) {
-      var n1 = repairNotes(res.notes); if (n1) res.repaired = n1;
+      var n1 = repairNotes(res.notes);
+      if (n1) {
+        res.repaired = n1;
+        if (!res.project) {
+          var repTopLang = guessLyricLanguage(res.notes);
+          if (repTopLang) res.lang = repTopLang;
+        }
+      }
     }
     return res;
   };

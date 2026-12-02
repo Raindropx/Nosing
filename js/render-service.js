@@ -5,6 +5,17 @@
   if (typeof document !== 'undefined') (root.NSG_WORKER_MODULES = root.NSG_WORKER_MODULES || {})['render-service'] = nsgModule;
   var NSG = root.NSG = root.NSG || {};
   function cancelled() { var e = new Error('已被新的计算请求替代'); e.name = 'AbortError'; return e; }
+  function trackPhonemizerOf(score, trk) {
+    if (trk && trk.phonemizer !== undefined) return trk.phonemizer;
+    var tracks = score && score.tracks;
+    if (Array.isArray(tracks)) {
+      var vCount = 0;
+      for (var i = 0; i < tracks.length; i++) {
+        if (tracks[i] && tracks[i].type === 'vocal' && ++vCount > 1) return undefined;
+      }
+    }
+    return score && score.phonemizer;
+  }
   function scorePart(score, type) {
     var tracks = score.tracks.filter(function (t) { return t && t.type === type; });
     if (type === 'vocal') {
@@ -27,7 +38,10 @@
       });
     }
     var part = { tempo: score.tempo, tempos: score.tempos, tracks: tracks };
-    if (type === 'vocal') { part.lang = score.lang; part.phonemizer = score.phonemizer; }
+    if (type === 'vocal') {
+      part.lang = score.lang;
+      if (tracks.length <= 1 && score.phonemizer !== undefined) part.phonemizer = score.phonemizer;
+    }
     return part;
   }
   function stableKey(value) {
@@ -102,7 +116,7 @@
       tempo: score.tempo, tempos: score.tempos, notes: trk.notes,
       pit: trk.pit && trk.pit.length ? trk.pit : undefined,
       lang: trk.lang || score.lang,
-      phonemizer: trk.phonemizer !== undefined ? trk.phonemizer : score.phonemizer,
+      phonemizer: trackPhonemizerOf(score, trk),
       timbre: trk.timbre || timbre,
       rawSource: !!opt.rawSource, hd: opt.hd === true,
       vocalEngine: NSG.normalizeVocalEngine(trk.vocalEngine),
@@ -230,12 +244,12 @@
       var tr = data.score.tracks[trackIdx];
       var notes = tr.notes;
       var targets = data.indices.map(function (index) { return notes[index]; });
-      var trScore = (tr.lang || tr.phonemizer !== undefined)
-        ? Object.assign({}, data.score, {
-            lang: tr.lang || data.score.lang,
-            phonemizer: tr.phonemizer !== undefined ? tr.phonemizer : data.score.phonemizer
-          })
-        : data.score;
+      var trPh = trackPhonemizerOf(data.score, tr);
+      var trScore = Object.assign({}, data.score, {
+        lang: tr.lang || data.score.lang
+      });
+      if (trPh !== undefined) trScore.phonemizer = trPh;
+      else delete trScore.phonemizer;
       if (type === 'tune') {
         var options = Object.assign({}, data.options, {
           targets: targets,

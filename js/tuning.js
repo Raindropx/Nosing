@@ -1857,9 +1857,11 @@
     if (!track && Number.isInteger(options.trackIndex) && score && Array.isArray(score.tracks)) {
       track = score.tracks[options.trackIndex] || null;
     }
+    var multiVocal = score && Array.isArray(score.tracks) &&
+      score.tracks.filter(function (t) { return t && t.type === 'vocal'; }).length > 1;
     var effLang = options.lang || (track && track.lang) || (score && score.lang) || 'zh';
     var effPh = options.phonemizer !== undefined ? options.phonemizer
-      : (track && track.phonemizer !== undefined ? track.phonemizer : (score && score.phonemizer));
+      : (track && track.phonemizer !== undefined ? track.phonemizer : (multiVocal ? undefined : (score && score.phonemizer)));
     var profiles = (pit || consSpeed) ? resolveNotePhonemeProfiles(sorted, effLang, effPh) : null;
 
     // Precompute timing, local tempo, slur-chain spans, and musical phrase arches across all notes.

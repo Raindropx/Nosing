@@ -168,7 +168,7 @@
   }
 
   function trackLanguage(notes, helpers) {
-    return notes.some(note => /[\u3041-\u30ff]/.test(note?.lyric || '')) ? 'ja' : helpers.guessLyricLanguage(notes.filter(Boolean));
+    return helpers.guessLyricLanguage(notes.filter(Boolean));
   }
 
   function readSharpkey(bytes, format, helpers) {
@@ -287,7 +287,7 @@
         s.expect(10);
         const offset = s.u32();
         s.skip(4);
-        if (type === 3) { s.skip(s.u32()); audio = true; return []; }
+        if (type === 3) { s.skip(s.u32()); audio = true; return null; }
         s.skip(520); // Speaker/singer name and ID
         if (type === 1) {
           s.expect(10);
@@ -303,16 +303,14 @@
             s.skip(s.u32());
           }
           talk = true;
-          return [];
+          return null;
         }
-        const notes = list(s, 84, n => {
+        const entries = list(s, 84, n => {
           const tick = offset + n.i32(), length = n.u32(), key = 139 - n.u32();
           const lyric = n.wide(16), reading = n.wide(16);
           n.skip(40);
-          const note = noteAt(tick, length, key, lyric || reading, 'zh', format, helpers);
-          if (note) helpers.nnReading(note, note.lyric, reading);
-          return note;
-        }).filter(Boolean);
+          return { tick, length, key, lyric, reading };
+        });
         let samples;
         for (let i = 0; i < 8; i++) {
           if (i === 3) {
@@ -326,10 +324,21 @@
             s.skip(size * 9);
           }
         }
-        applyPitch(notes, samples);
-        return groupPart(notes, helpers);
+        return { entries, samples };
+      }).filter(Boolean);
+      if (type !== 2) return null;
+      const allEntries = parts.flatMap(part => part.entries);
+      const lang = trackLanguage(allEntries, helpers) || 'zh';
+      const notes = parts.flatMap(part => {
+        const clip = part.entries.map(n => {
+          const note = noteAt(n.tick, n.length, n.key, n.lyric || n.reading, lang, format, helpers);
+          if (note && lang === 'zh') helpers.nnReading(note, note.lyric, n.reading);
+          return note;
+        }).filter(Boolean);
+        applyPitch(clip, part.samples);
+        return groupPart(clip, helpers);
       });
-      return type === 2 ? { name, muted, lang: 'zh', notes: parts.flat() } : null;
+      return { name, muted, lang, notes };
     }).filter(Boolean);
     r.expect(10);
     return { tracks, events, audio, talk, meter: hasMeterChanges(meters, 1) };
@@ -385,15 +394,17 @@
     return { name, props, children: r.array(number(), 3, item => readValueTree(item, depth + 1)) };
   }
 
-  function cevioScore(songs, defaultLang, format, helpers) {
+  function cevioScore(songs, defaultLang, explicitTrackLang, format, helpers) {
     return path(songs, 'Score', 'Note').map(node => {
       const p = node.props;
       const languageId = Number(p.NoteLanguage);
-      const lang = (languageId === 1 ? 'ja' : languageId === 2 ? 'en' : undefined) ||
-        normalizeLanguage(p.Language, helpers) || (/[\u3041-\u30ff]/.test(p.Lyric || '') ? 'ja' : defaultLang);
+      const explicitNoteLang = (languageId === 1 ? 'ja' : languageId === 2 ? 'en' : undefined) ||
+        normalizeLanguage(p.Language, helpers);
+      const lang = explicitNoteLang || defaultLang;
       const lyric = p.Lyric === 'ー' ? '-' : p.Lyric;
       if (!lyric) return null;
       const note = noteAt(p.Clock / 2, p.Duration / 2, +p.PitchStep + 12 * (+p.PitchOctave + 1), lyric, lang, format, helpers);
+      if (note && (explicitNoteLang || explicitTrackLang)) note._explicitLang = true;
       if (note && lang === 'en' && !note.slur && !note.wordJoin && /^[12]$/.test(p.Syllabic)) {
         note.wordJoin = true;
         note.wordJoinDirection = +p.Syllabic === 1 ? 'right' : 'left';
@@ -435,7 +446,8 @@
         const songs = children(state, 'Song');
         if (!songs.length) return [];
         const voice = child(state, 'VoiceInformation');
-        return [{ name: p.Name, lang: normalizeLanguage(voice?.props.Language, helpers) || 'ja',
+        const explicitLang = normalizeLanguage(voice?.props.Language, helpers);
+        return [{ name: p.Name, explicitLang,
           muted: !!(p.State & 1), level: p.Volume, pan: p.Pan, songs, params: children(state, 'Parameter') }];
       });
     } else {
@@ -448,7 +460,8 @@
           if (p.Category === 'OuterAudio') { audio = true; return []; }
           if (p.Category !== 'SingerSong') { talk ||= p.Category === 'TextVocal'; return []; }
           const songs = children(unit, 'Song');
-          return [{ name: group.Name, lang: normalizeLanguage(group.Language || p.Language, helpers) || 'ja',
+          const explicitLang = normalizeLanguage(group.Language || p.Language, helpers);
+          return [{ name: group.Name, explicitLang,
             muted: bool(group.IsMuted), level: group.Volume, pan: +group.Pan / 100, songs, params: path(songs, 'Parameter') }];
         });
       });
@@ -463,7 +476,19 @@
         else tempoConflict ||= events.get(event.tick).bpm !== event.bpm;
       }
       meter ||= path(source.songs, 'Beat', 'Time').some(t => +t.props.Beats !== 4 || +t.props.BeatType !== 4 || +t.props.Clock > 0);
-      const notes = groupPart(cevioScore(source.songs, source.lang, format, helpers), helpers);
+      let defaultLang = source.explicitLang;
+      if (!defaultLang) {
+        const rawUntagged = path(source.songs, 'Score', 'Note').filter(node => {
+          const id = Number(node.props.NoteLanguage);
+          return id !== 1 && id !== 2 && !normalizeLanguage(node.props.Language, helpers);
+        }).map(node => ({
+          start: (+node.props.Clock || 0) / (2 * PPQ),
+          dur: Math.max(1 / PPQ, (+node.props.Duration || PPQ) / (2 * PPQ)),
+          lyric: node.props.Lyric === 'ー' ? '-' : node.props.Lyric
+        }));
+        defaultLang = trackLanguage(rawUntagged, helpers) || 'ja';
+      }
+      const notes = groupPart(cevioScore(source.songs, defaultLang, !!source.explicitLang, format, helpers), helpers);
       const ctick = path(source.params, 'LogF0CTick');
       if (ctick.some(curve => curve.children.length)) {
         // Common Tick samples are spaced ten 960-PPQ clocks apart.
@@ -472,8 +497,8 @@
         const tm = NSG.TEMPO.map({ tempos: tempoMap(ownEvents) });
         cevioPitch(path(source.params, 'LogF0'), sample => tm.beatOf(sample / 200) * PPQ, notes);
       }
-      const lang = notes.length && notes.every(note => note.lang === notes[0].lang) ? notes[0].lang : source.lang;
-      return helpers.assignTrackMix({ name: source.name, lang, notes }, helpers.dbToLinear(Number(source.level) || 0, -96),
+      const lang = notes.length && notes.every(note => note.lang === notes[0].lang) ? notes[0].lang : defaultLang;
+      return helpers.assignTrackMix({ name: source.name, lang, _explicitLang: !!source.explicitLang, notes }, helpers.dbToLinear(Number(source.level) || 0, -96),
         Number(source.pan) || 0, source.muted);
     });
     return { tracks, events: [...events.values()], audio, talk, meter, tempoConflict };

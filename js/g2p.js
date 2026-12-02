@@ -166,10 +166,11 @@
         if (Array.isArray(score.tracks)) tracks = tracks.concat(score.tracks);
         if (Array.isArray(score.selectedTracks)) tracks = tracks.concat(score.selectedTracks);
         if (tracks.length) {
+          var multiVocal = tracks.filter(function (item) { return item && item.type !== 'inst'; }).length > 1;
           for (var t = 0; t < tracks.length; t++) {
             var tr = tracks[t];
             if (!tr || tr.type === 'inst' || (tr.muted && !includeMuted)) continue;
-            var trPh = tr.phonemizer !== undefined ? tr.phonemizer : scorePh;
+            var trPh = tr.phonemizer !== undefined ? tr.phonemizer : (multiVocal ? undefined : scorePh);
             var trLang = tr.lang || scoreLang;
             add(trPh);
             add(trLang);
