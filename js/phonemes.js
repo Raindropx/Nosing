@@ -548,14 +548,26 @@
   Object.assign(P.tlh_tlh, { dur: 135, closure: 0.26, pl: 'alv' });
   variant('r_tlh', 'dx', { dur: 64, pl: 'alv', taps: 2 });                                                      // r /r/
 
-  // Liangshan Yi fricated vowels. The tense counterparts have a more open/retracted resonance.
+  // Liangshan Yi (ii): dedicated vowels and voiceless sonorants; do not retune other languages.
+  P.i_ii = V3([330, 2220, 2920], 0);           // i /i~i̞/
+  P.e_ii = V3([395, 1380, 2440], 0);           // e /ɯ~ɤ̝/
+  // Fricated vowels. Tense counterparts have a more open/retracted resonance.
   P.u_ii = V3([350, 1080, 2320], 0.06);
   P.ur_ii = V3([460, 1150, 2120], 0.05);
   P.y_ii = V3([360, 1650, 2550], 0);
   P.yr_ii = V3([480, 1450, 2360], 0);
   variant('yRet_ii', '1r', { na: { f: 3100, b: 1100, g: 0.04, v: true } });
+  P.yrRet_ii = V3([510, 1260, 1860], 0);       // retroflex tense yr/yt after zh/ch/rr/nr/sh/r
+  P.yPal_ii = V3([335, 1980, 2720], 0);        // unrounded palatal fricated y after j/q/jj/nj/x/y
+  P.yrPal_ii = V3([455, 1780, 2500], 0);       // unrounded palatal tense yr/yt after j/q/jj/nj/x/y
   P.u_ii.na = P.ur_ii.na = { f: 2200, b: 1500, g: 0.05, v: true };
   P.y_ii.na = P.yr_ii.na = { f: 4900, b: 1400, g: 0.04, v: true };
+  P.yrRet_ii.na = { f: 3100, b: 1100, g: 0.045, v: true };
+  P.yPal_ii.na = { f: 4200, b: 1300, g: 0.04, v: true };
+  P.yrPal_ii.na = { f: 4200, b: 1300, g: 0.045, v: true };
+  variant('hl_ii', 'lh_ith', { dur: 100 });    // hl /ɬ~l̥/
+  variant('hm_ii', 'h', { dur: 48, na: { f: 1400, b: 1800, g: 0.14, v: false } }); // hm /m̥/ voiceless phase
+  variant('hn_ii', 'h', { dur: 48, na: { f: 1800, b: 1800, g: 0.14, v: false } }); // hn /n̥/ voiceless phase
 
   NSG.PHONES = P;
 

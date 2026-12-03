@@ -1667,7 +1667,12 @@
         }
         // 留出可辨认的唇齿擦音尾；短音仍服从 55% 的辅音总预算。
         if ((isEnglish || isRomance || isEsperanto || noteLang === 'ithkuil') && /^(f|fy_ru)$/.test(phones[index])) return 0.115 * consScale;
-        if ((isEnglish || isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil') && /^(v|vy_ru)$/.test(phones[index])) return 0.095 * consScale;
+        if ((isEnglish || isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil' || noteLang === 'ii') && /^(v|vy_ru)$/.test(phones[index])) return 0.095 * consScale;
+        // 凉山彝语清鼻音的浊尾过渡与鼻冠音的鼻音段比独立鼻音声母短，保持单辅音听感。
+        if (noteLang === 'ii' && index < preN && phone.t === 'N') {
+          if (index > 0 && /^(hm_ii|hn_ii)$/.test(phones[index - 1])) return 0.036 * consScale;
+          if (index + 1 < preN && /^(bv|dv|gv|dz|dz_r|dz_j)$/.test(phones[index + 1])) return 0.044 * consScale;
+        }
         if (isGermanAspStop(index)) return (phones[index] === 't' ? 0.092 : 0.098) * consScale;
         function adaptiveMedialDur(base, cap, shortFrac) {
           if (dur > 0.50) return Math.min(cap, base + (dur - 0.50) * (cap - base));
@@ -2323,9 +2328,12 @@
           var nextNasal = nasalTract && !(ph.nz >= 0.5) && c2 + 1 < phones.length && notePhone(phones[c2 + 1]).t === 'N' ?
             notePhone(phones[c2 + 1]) : null;
           var isStudioZhCodaVowel = !!(studioMode && zhNasalCoda && c2 === nuc && nextNasal);
-          var vowelNoise = noteLang === 'ii' && ph.na;
+          var vowelNoise = (noteLang === 'ii' || /_ii$/.test(phones[c2])) && ph.na;
+          var vowelFric = vowelNoise ? vowelNoise.g *
+            Math.max(1, Math.min(2.0, Math.pow(4900 / vowelNoise.f, 0.85))) *
+            bandNoiseScale(timbre, vowelNoise.f, vowelNoise.b) * (studioMode ? 1 : 1.5) : 0;
           ev.push({ t0: t0, t1: t1, kind: 'V', pairs: ph.nz >= 0.5 ? nasalVowelPairs(fm.pairs) : fm.pairs, av: (phones[c2] === 'J_ro' ? 0.35 : 1) * segmentComp,
-            fric: vowelNoise ? vowelNoise.g : 0, fc: vowelNoise ? vowelNoise.f : undefined,
+            fric: vowelFric, fc: vowelNoise ? vowelNoise.f : undefined,
             fbw: vowelNoise ? vowelNoise.b : undefined, nasal: ph.nz || 0,
             shortNasalApproach: studioIn && c2 === nuc,
             az: ph.nz >= 0.5 ? nasalVowelNz(ph, timbre)[1] : 0,
@@ -2453,10 +2461,11 @@
           }
         } else if (ph.t === 'F') {
           var labiodental = ((isEnglish || isRomance || isEsperanto || noteLang === 'ithkuil') && /^(f|v|fy_ru|vy_ru)$/.test(phones[c2])) ||
-            ((noteLang === 'hak' || noteLang === 'zh-x-sichuan' || noteLang === 'tlh') && phones[c2] === 'v');
+            ((noteLang === 'hak' || noteLang === 'zh-x-sichuan' || noteLang === 'tlh' || noteLang === 'ii') && phones[c2] === 'v');
           var enVoicedFric = ((noteLang === 'en' || isEsperanto || noteLang === 'ithkuil') && /^(dh|z|zh)$/.test(phones[c2])) ||
             (isRomance && /^(z|zh)$/.test(phones[c2])) ||
-            ((noteLang === 'zh-x-sichuan' || noteLang === 'xdi8') && phones[c2] === 'z');
+            ((noteLang === 'zh-x-sichuan' || noteLang === 'xdi8') && phones[c2] === 'z') ||
+            (noteLang === 'ii' && /^(z|zr|zx_pl)$/.test(phones[c2]));
           var germanVelar = /^(x_de|x_pl|x_ru|x_uk|H_tlh)$/.test(phones[c2]);
           var spanishVelar = phones[c2] === 'x_es';
           var germanR = (noteLang === 'de' && phones[c2] === 'r_de') ||
@@ -2538,7 +2547,8 @@
               fc: ph.na ? ph.na.f : 4000, fbw: ph.na ? ph.na.b : 1200 });
           }
           var englishAffricate = (isEnglish || isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil') && /^(ch_en|jh_en)$/.test(phones[c2]);
-          var ithAspAffr = noteLang === 'ithkuil' && /^(tsh|chx_ax)$/.test(phones[c2]);
+          var ithAspAffr = (noteLang === 'ithkuil' && /^(tsh|chx_ax)$/.test(phones[c2])) ||
+            (noteLang === 'ii' && onsetCons && /^(tsh|tsh_r|tsh_j)$/.test(phones[c2]));
           var klingonUvularAffricate = phones[c2] === 'Q_tlh';
           // 普通话 c / ch：前段保留摩擦，后段转为后接元音塑形的送气；
           // 普通话 zh：加强闭塞并略收摩擦，与送气 ch 及擦音 sh 拉开。
@@ -2623,7 +2633,7 @@
               ithAspRelease.aspStart = 0.42;
               ithAspRelease.aspEnd = 0.90;
               ithAspRelease.aspFricFloor = 0.20;
-              var ithTnLp = phones[c2] === 'tsh' ? 4600 : 4400;
+              var ithTnLp = phones[c2] === 'tsh' ? 4600 : phones[c2] === 'tsh_j' ? 4800 : 4400;
               ithAspRelease.tnLpHz = ithTnLp;
               ithAspRelease.tn = tractNoiseGain(ithAspRelease.aspPairs, timbre, 0.22, ithTnLp, 2);
             }

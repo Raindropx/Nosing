@@ -554,34 +554,42 @@
   ].join(' ').split(' ');
   var YI_SPELLINGS = new Set(YI_READINGS);
   var YI_ONSET = {
-    b: 'b', p: 'ph', bb: 'bv', nb: 'm bv', hm: 'h m', m: 'm', f: 'f', v: 'v',
-    d: 'd', t: 't_h', dd: 'dv', nd: 'n dv', hn: 'h n', n: 'n', hl: 'h l', l: 'l',
+    b: 'b', p: 'ph', bb: 'bv', nb: 'm bv', hm: 'hm_ii m', m: 'm', f: 'f', v: 'v',
+    d: 'd', t: 't_h', dd: 'dv', nd: 'n dv', hn: 'hn_ii n', n: 'n', hl: 'hl_ii', l: 'l',
     g: 'g', k: 'kh', gg: 'gv', mg: 'ng gv', hx: 'h', ng: 'ng', h: 'x_pl', w: 'gh_tlh',
     z: 'ts', c: 'tsh', zz: 'dz', nz: 'n dz', s: 's', ss: 'z',
     zh: 'ts_r', ch: 'tsh_r', rr: 'dz_r', nr: 'n dz_r', sh: 'sr', r: 'zr',
     j: 'ts_j', q: 'tsh_j', jj: 'dz_j', nj: 'ny dz_j', ny: 'ny', x: 'xc', y: 'zx_pl'
   };
-  var YI_VOWEL = { i: 'e_vi', ie: 'E_vi', a: 'a_vi', uo: 'O', o: 'o_vi', e: '7',
+  var YI_VOWEL = { i: 'i_ii', ie: 'E_vi', a: 'a_vi', uo: 'O', o: 'o_vi', e: 'e_ii',
     u: 'u_ii', ur: 'ur_ii', y: 'y_ii', yr: 'yr_ii' };
 
-  // Prefer the longest syllable that still allows the entire romanized word to be read.
+  // Prefer maximal-onset segmentations (avoid stealing p/t/x/r into tone/tense marks
+  // before a spurious mid-word zero-onset vowel), then fewer/longer syllables.
   function splitYiRoman(word) {
     var lower = word.toLowerCase();
     if (YI_SPELLINGS.has(lower)) return [word];
-    var ends = new Array(word.length + 1);
-    ends[word.length] = word.length;
-    for (var i = word.length - 1; i >= 0; i--) {
+    var len = word.length;
+    var ends = new Array(len + 1), costs = new Array(len + 1);
+    ends[len] = len;
+    costs[len] = 0;
+    for (var i = len - 1; i >= 0; i--) {
+      var bestEnd = undefined, bestCost = Infinity;
       // Two onset letters, two vowel letters, and one tone letter at most.
-      for (var end = Math.min(word.length, i + 5); end > i; end--) {
-        if (ends[end] !== undefined && YI_SPELLINGS.has(lower.slice(i, end))) {
-          ends[i] = end;
-          break;
-        }
+      for (var end = Math.min(len, i + 5); end > i; end--) {
+        if (ends[end] === undefined) continue;
+        var piece = lower.slice(i, end);
+        if (!YI_SPELLINGS.has(piece)) continue;
+        if (piece === 'w' && i === 0) continue;
+        var zeroMid = i > 0 && /^[iaoue]/.test(piece) ? 10 : 0;
+        var cost = costs[end] + 1 + zeroMid;
+        if (cost < bestCost) { bestCost = cost; bestEnd = end; }
       }
+      if (bestEnd !== undefined) { ends[i] = bestEnd; costs[i] = bestCost; }
     }
     if (ends[0] === undefined) return [word];
     var parts = [];
-    for (var start = 0; start < word.length; start = ends[start]) parts.push(word.slice(start, ends[start]));
+    for (var start = 0; start < len; start = ends[start]) parts.push(word.slice(start, ends[start]));
     return parts;
   }
 
@@ -595,9 +603,11 @@
     // High-tone ut/yt use the tense vowel despite the omitted r.
     if (tone === 't' && (vowel === 'u' || vowel === 'y')) vowel += 'r';
     var nucleus = YI_VOWEL[vowel];
-    if (/^(j|q|jj|nj|ny|x|y)$/.test(onset) && (vowel === 'y' || vowel === 'yr')) {
-      nucleus = vowel === 'y' ? 'y' : '3';
-    } else if (vowel === 'y' && /^(zh|ch|rr|nr|sh|r)$/.test(onset)) nucleus = 'yRet_ii';
+    if (/^(j|q|jj|nj|x|y)$/.test(onset) && (vowel === 'y' || vowel === 'yr')) {
+      nucleus = vowel === 'y' ? 'yPal_ii' : 'yrPal_ii';
+    } else if (/^(zh|ch|rr|nr|sh|r)$/.test(onset) && (vowel === 'y' || vowel === 'yr')) {
+      nucleus = vowel === 'y' ? 'yRet_ii' : 'yrRet_ii';
+    }
     phones.push(nucleus);
     return { text: text, roman: roman, tone: { t: 55, x: 44, '': 33, p: 21 }[tone], phones: phones };
   }
@@ -4078,18 +4088,20 @@
       return copy;
     }).sort(function (a, b) { return a.start - b.start; });
     var head = null, word = '', index = 1;
+    var yiPrevRoman = '';
     notes.forEach(function (n, i) {
       var prev = notes[i - 1];
       if (!prev || prev.lang !== n.lang || prev.lyricGroup !== n.lyricGroup ||
           Math.abs(prev.start + prev.dur - n.start) >= 0.002) head = null;
+      if (!prev || prev.lang !== 'ii' || n.lang !== 'ii' || prev.lyricGroup !== n.lyricGroup) yiPrevRoman = '';
       if (n.lang === 'ii' && /^(ꀕ|w)$/i.test(n.lyric) && !n.rest) {
-        var prior = head && (head._yiRoman || (NSG.g2p(head.lyric, 'ii')[0] || {}).roman);
+        var prior = (head && (head._yiRoman || (NSG.g2p(head.lyric, 'ii')[0] || {}).roman)) || yiPrevRoman;
         var repeated = yiSyllable(n.lyric, prior);
         n._yiRoman = repeated.roman;
         if (!n._phonesCustom && !n._storedPhones) n.phones = repeated.phones;
         if (n._storedPhones) n._phonesCustom = !sameStringArray(n._storedPhones, repeated.phones);
       }
-      if (NSG.noteKind(n) !== 'voiced') { head = null; return; }
+      if (NSG.noteKind(n) !== 'voiced') { head = null; yiPrevRoman = ''; return; }
       var lyric = String(n.lyric || '');
       var numbered = lyric.match(/^(.+?)#([1-9]\d*)$/);
       if (!NSG.isWordPhonemizer(n.lang) && numbered) {
@@ -4111,6 +4123,9 @@
         } else { n.slur = true; n.lyric = '‿'; delete n.phones; }
       } else if (!n.slur) {
         head = n; word = numbered ? numbered[1] : n.lyric; index = numbered ? +numbered[2] : 1;
+        if (n.lang === 'ii') {
+          yiPrevRoman = n._yiRoman || (NSG.g2p(n.lyric, 'ii')[0] || {}).roman || '';
+        }
       }
     });
     if (notes.some(function (n) { return n.lang === 'zh'; })) resolveMandarinNotes(notes);
