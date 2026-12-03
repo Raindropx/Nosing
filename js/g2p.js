@@ -504,6 +504,120 @@
     return phones;
   }
 
+  /* ---------------- 凉山规范彝语（诺苏语） ---------------- */
+  // Unicode Yi Syllables, U+A000..U+A48C, in code point order. U+A015 is the iteration mark.
+  var YI_READINGS = [
+    'it ix i ip iet iex ie iep at ax a ap uox uo uop ot ox o op ex e w',
+    'bit bix bi bip biet biex bie biep bat bax ba bap buox buo buop bot box bo bop bex be bep but bux bu bup burx bur byt byx by byp byrx byr',
+    'pit pix pi pip piex pie piep pat pax pa pap puox puo puop pot pox po pop put pux pu pup purx pur pyt pyx py pyp pyrx pyr',
+    'bbit bbix bbi bbip bbiet bbiex bbie bbiep bbat bbax bba bbap bbuox bbuo bbuop bbot bbox bbo bbop bbex bbe bbep bbut bbux bbu bbup bburx bbur bbyt bbyx bby bbyp',
+    'nbit nbix nbi nbip nbiex nbie nbiep nbat nbax nba nbap nbot nbox nbo nbop nbut nbux nbu nbup nburx nbur nbyt nbyx nby nbyp nbyrx nbyr',
+    'hmit hmix hmi hmip hmiex hmie hmiep hmat hmax hma hmap hmuox hmuo hmuop hmot hmox hmo hmop hmut hmux hmu hmup hmurx hmur hmyx hmy hmyp hmyrx hmyr',
+    'mit mix mi mip miex mie miep mat max ma map muot muox muo muop mot mox mo mop mex me mut mux mu mup murx mur myt myx my myp',
+    'fit fix fi fip fat fax fa fap fox fo fop fut fux fu fup furx fur fyt fyx fy fyp',
+    'vit vix vi vip viet viex vie viep vat vax va vap vot vox vo vop vex vep vut vux vu vup vurx vur vyt vyx vy vyp vyrx vyr',
+    'dit dix di dip diex die diep dat dax da dap duox duo dot dox do dop dex de dep dut dux du dup durx dur',
+    'tit tix ti tip tiex tie tiep tat tax ta tap tuot tuox tuo tuop tot tox to top tex te tep tut tux tu tup turx tur',
+    'ddit ddix ddi ddip ddiex ddie ddiep ddat ddax dda ddap dduox dduo dduop ddot ddox ddo ddop ddex dde ddep ddut ddux ddu ddup ddurx ddur',
+    'ndit ndix ndi ndip ndiex ndie ndat ndax nda ndap ndot ndox ndo ndop ndex nde ndep ndut ndux ndu ndup ndurx ndur',
+    'hnit hnix hni hnip hniet hniex hnie hniep hnat hnax hna hnap hnuox hnuo hnot hnox hnop hnex hne hnep hnut',
+    'nit nix ni nip niex nie niep nax na nap nuox nuo nuop not nox no nop nex ne nep nut nux nu nup nurx nur',
+    'hlit hlix hli hlip hliex hlie hliep hlat hlax hla hlap hluox hluo hluop hlox hlo hlop hlex hle hlep hlut hlux hlu hlup hlurx hlur hlyt hlyx hly hlyp hlyrx hlyr',
+    'lit lix li lip liet liex lie liep lat lax la lap luot luox luo luop lot lox lo lop lex le lep lut lux lu lup lurx lur lyt lyx ly lyp lyrx lyr',
+    'git gix gi gip giet giex gie giep gat gax ga gap guot guox guo guop got gox go gop get gex ge gep gut gux gu gup gurx gur',
+    'kit kix ki kip kiex kie kiep kat kax ka kap kuox kuo kuop kot kox ko kop ket kex ke kep kut kux ku kup kurx kur',
+    'ggit ggix ggi ggiex ggie ggiep ggat ggax gga ggap gguot gguox gguo gguop ggot ggox ggo ggop gget ggex gge ggep ggut ggux ggu ggup ggurx ggur',
+    'mgiex mgie mgat mgax mga mgap mguox mguo mguop mgot mgox mgo mgop mgex mge mgep mgut mgux mgu mgup mgurx mgur',
+    'hxit hxix hxi hxip hxiet hxiex hxie hxiep hxat hxax hxa hxap hxuot hxuox hxuo hxuop hxot hxox hxo hxop hxex hxe hxep',
+    'ngiex ngie ngiep ngat ngax nga ngap nguot nguox nguo ngot ngox ngo ngop ngex nge ngep',
+    'hit hiex hie hat hax ha hap huot huox huo huop hot hox ho hop hex he hep',
+    'wat wax wa wap wuox wuo wuop wox wo wop wex we wep',
+    'zit zix zi zip ziex zie ziep zat zax za zap zuox zuo zuop zot zox zo zop zex ze zep zut zux zu zup zurx zur zyt zyx zy zyp zyrx zyr',
+    'cit cix ci cip ciet ciex cie ciep cat cax ca cap cuox cuo cuop cot cox co cop cex ce cep cut cux cu cup curx cur cyt cyx cy cyp cyrx cyr',
+    'zzit zzix zzi zzip zziet zziex zzie zziep zzat zzax zza zzap zzox zzo zzop zzex zze zzep zzux zzu zzup zzurx zzur zzyt zzyx zzy zzyp zzyrx zzyr',
+    'nzit nzix nzi nzip nziex nzie nziep nzat nzax nza nzap nzuox nzuo nzox nzop nzex nze nzux nzu nzup nzurx nzur nzyt nzyx nzy nzyp nzyrx nzyr',
+    'sit six si sip siex sie siep sat sax sa sap suox suo suop sot sox so sop sex se sep sut sux su sup surx sur syt syx sy syp syrx syr',
+    'ssit ssix ssi ssip ssiex ssie ssiep ssat ssax ssa ssap ssot ssox sso ssop ssex sse ssep ssut ssux ssu ssup ssyt ssyx ssy ssyp ssyrx ssyr',
+    'zhat zhax zha zhap zhuox zhuo zhuop zhot zhox zho zhop zhet zhex zhe zhep zhut zhux zhu zhup zhurx zhur zhyt zhyx zhy zhyp zhyrx zhyr',
+    'chat chax cha chap chuot chuox chuo chuop chot chox cho chop chet chex che chep chux chu chup churx chur chyt chyx chy chyp chyrx chyr',
+    'rrax rra rruox rruo rrot rrox rro rrop rret rrex rre rrep rrut rrux rru rrup rrurx rrur rryt rryx rry rryp rryrx rryr',
+    'nrat nrax nra nrap nrox nro nrop nret nrex nre nrep nrut nrux nru nrup nrurx nrur nryt nryx nry nryp nryrx nryr',
+    'shat shax sha shap shuox shuo shuop shot shox sho shop shet shex she shep shut shux shu shup shurx shur shyt shyx shy shyp shyrx shyr',
+    'rat rax ra rap ruox ruo ruop rot rox ro rop rex re rep rut rux ru rup rurx rur ryt ryx ry ryp ryrx ryr',
+    'jit jix ji jip jiet jiex jie jiep juot juox juo juop jot jox jo jop jut jux ju jup jurx jur jyt jyx jy jyp jyrx jyr',
+    'qit qix qi qip qiet qiex qie qiep quot quox quo quop qot qox qo qop qut qux qu qup qurx qur qyt qyx qy qyp qyrx qyr',
+    'jjit jjix jji jjip jjiet jjiex jjie jjiep jjuox jjuo jjuop jjot jjox jjo jjop jjut jjux jju jjup jjurx jjur jjyt jjyx jjy jjyp',
+    'njit njix nji njip njiet njiex njie njiep njuox njuo njot njox njo njop njux nju njup njurx njur njyt njyx njy njyp njyrx njyr',
+    'nyit nyix nyi nyip nyiet nyiex nyie nyiep nyuox nyuo nyuop nyot nyox nyo nyop nyut nyux nyu nyup',
+    'xit xix xi xip xiet xiex xie xiep xuox xuo xot xox xo xop xyt xyx xy xyp xyrx xyr',
+    'yit yix yi yip yiet yiex yie yiep yuot yuox yuo yuop yot yox yo yop yut yux yu yup yurx yur yyt yyx yy yyp yyrx yyr'
+  ].join(' ').split(' ');
+  var YI_SPELLINGS = new Set(YI_READINGS);
+  var YI_ONSET = {
+    b: 'b', p: 'ph', bb: 'bv', nb: 'm bv', hm: 'h m', m: 'm', f: 'f', v: 'v',
+    d: 'd', t: 't_h', dd: 'dv', nd: 'n dv', hn: 'h n', n: 'n', hl: 'h l', l: 'l',
+    g: 'g', k: 'kh', gg: 'gv', mg: 'ng gv', hx: 'h', ng: 'ng', h: 'x_pl', w: 'gh_tlh',
+    z: 'ts', c: 'tsh', zz: 'dz', nz: 'n dz', s: 's', ss: 'z',
+    zh: 'ts_r', ch: 'tsh_r', rr: 'dz_r', nr: 'n dz_r', sh: 'sr', r: 'zr',
+    j: 'ts_j', q: 'tsh_j', jj: 'dz_j', nj: 'ny dz_j', ny: 'ny', x: 'xc', y: 'zx_pl'
+  };
+  var YI_VOWEL = { i: 'e_vi', ie: 'E_vi', a: 'a_vi', uo: 'O', o: 'o_vi', e: '7',
+    u: 'u_ii', ur: 'ur_ii', y: 'y_ii', yr: 'yr_ii' };
+
+  // Prefer the longest syllable that still allows the entire romanized word to be read.
+  function splitYiRoman(word) {
+    var lower = word.toLowerCase();
+    if (YI_SPELLINGS.has(lower)) return [word];
+    var ends = new Array(word.length + 1);
+    ends[word.length] = word.length;
+    for (var i = word.length - 1; i >= 0; i--) {
+      // Two onset letters, two vowel letters, and one tone letter at most.
+      for (var end = Math.min(word.length, i + 5); end > i; end--) {
+        if (ends[end] !== undefined && YI_SPELLINGS.has(lower.slice(i, end))) {
+          ends[i] = end;
+          break;
+        }
+      }
+    }
+    if (ends[0] === undefined) return [word];
+    var parts = [];
+    for (var start = 0; start < word.length; start = ends[start]) parts.push(word.slice(start, ends[start]));
+    return parts;
+  }
+
+  function yiSyllable(text, previous) {
+    var roman = YI_READINGS[text.charCodeAt(0) - 0xa000] || text.toLowerCase();
+    if (roman === 'w' && previous && previous !== '?') roman = previous.replace(/x$/, '');
+    else if (roman === 'w' || !YI_SPELLINGS.has(roman)) return { text: text, roman: '?', phones: ['SP'] };
+    var match = /^(.*?)(ie|uo|ur|yr|[iaoeyu])([txp]?)$/.exec(roman);
+    var onset = match[1], vowel = match[2], tone = match[3];
+    var phones = onset ? YI_ONSET[onset].split(' ') : [];
+    // High-tone ut/yt use the tense vowel despite the omitted r.
+    if (tone === 't' && (vowel === 'u' || vowel === 'y')) vowel += 'r';
+    var nucleus = YI_VOWEL[vowel];
+    if (/^(j|q|jj|nj|ny|x|y)$/.test(onset) && (vowel === 'y' || vowel === 'yr')) {
+      nucleus = vowel === 'y' ? 'y' : '3';
+    } else if (vowel === 'y' && /^(zh|ch|rr|nr|sh|r)$/.test(onset)) nucleus = 'yRet_ii';
+    phones.push(nucleus);
+    return { text: text, roman: roman, tone: { t: 55, x: 44, '': 33, p: 21 }[tone], phones: phones };
+  }
+
+  function liangshanYi(text) {
+    var result = [], previous = '';
+    var tokens = text.match(/[\ua000-\ua48c]|[a-z]+|\s+|./giu) || [];
+    tokens.forEach(function (token) {
+      if (/^[\s'’]+$/.test(token)) return;
+      if (!/^[\p{L}\p{N}]/u.test(token)) { previous = ''; return; }
+      var parts = /^[a-z]/i.test(token) ? splitYiRoman(token) : [token];
+      parts.forEach(function (part) {
+        var syllable = yiSyllable(part, previous);
+        previous = syllable.roman;
+        result.push(syllable);
+      });
+    });
+    return result;
+  }
+
   /* ---------------- 四川话（成都音） ---------------- */
   var SC_INIT = ['ng', 'ny', 'rz', 'zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'v', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w'];
   var SC_INIT_MAP = {
@@ -3658,7 +3772,7 @@
       /^(tok|asaxi|tlh|ithkuil)$/.test(lang) ? /(?<!\S)(br[1-5]?|BR[1-5]?|AP|SP)(?!\S)/g :
       lang === 'de' ? /(?<![a-z0-9äöüßà-öø-ÿ\u0300-\u036f])(br[1-5]?|AP|SP)(?![a-z0-9äöüßà-öø-ÿ\u0300-\u036f])/gi :
       /^(pl|ru|uk)$/.test(lang) ? /(?<![a-z0-9ąćęłńóśźżà-öø-ÿа-яёєіїґ\u0400-\u04ff\u0300-\u036f])([bB][rR][1-5]?|AP|[sS][pP])(?![a-z0-9ąćęłńóśźżà-öø-ÿа-яёєіїґ\u0400-\u04ff\u0300-\u036f])/g :
-      /^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|ko|vi)$/.test(lang) ? /(\b(?:[bB][rR][1-5]?|AP|[sS][pP])\b)/g : /(\b(?:br[1-5]?|AP|SP)\b)/gi);
+      /^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|ii|ko|vi)$/.test(lang) ? /(\b(?:[bB][rR][1-5]?|AP|[sS][pP])\b)/g : /(\b(?:br[1-5]?|AP|SP)\b)/gi);
     if (parts.length > 1) {
       var syllables = [];
       parts.forEach(function (part) {
@@ -3674,6 +3788,7 @@
     var out = [];
     var i = 0;
     if (lang === 'ko') return koResolve(koTokens(text));
+    if (lang === 'ii') return liangshanYi(text);
     if (lang === 'vi') return vietnamese(text);
     if (lang === 'de') return german(text);
     if (lang === 'pl') return polish(text);
@@ -3967,6 +4082,13 @@
       var prev = notes[i - 1];
       if (!prev || prev.lang !== n.lang || prev.lyricGroup !== n.lyricGroup ||
           Math.abs(prev.start + prev.dur - n.start) >= 0.002) head = null;
+      if (n.lang === 'ii' && /^(ꀕ|w)$/i.test(n.lyric) && !n.rest) {
+        var prior = head && (head._yiRoman || (NSG.g2p(head.lyric, 'ii')[0] || {}).roman);
+        var repeated = yiSyllable(n.lyric, prior);
+        n._yiRoman = repeated.roman;
+        if (!n._phonesCustom && !n._storedPhones) n.phones = repeated.phones;
+        if (n._storedPhones) n._phonesCustom = !sameStringArray(n._storedPhones, repeated.phones);
+      }
       if (NSG.noteKind(n) !== 'voiced') { head = null; return; }
       var lyric = String(n.lyric || '');
       var numbered = lyric.match(/^(.+?)#([1-9]\d*)$/);
@@ -4071,7 +4193,7 @@
     });
     notes.forEach(function (note) {
       if (note.lang === 'en') englishNoteStress(note);
-      if (!note._storedPhones || note._phonesCustom) return;
+      if (!note._storedPhones || note._phonesCustom || note._yiRoman) return;
       try {
         var reading = NSG.g2p(note.lyric || '', note.lang);
         var automatic = note.lang !== 'en' && NSG.isWordPhonemizer(note.lang) ? [].concat.apply([], reading.map(function (s) { return s.phones; })) :
@@ -4207,7 +4329,8 @@
     var SLUR_RE = /^(?:[-—–―‿=＿~～]+)$/;
     var tokens = [];
 
-    if (lang === 'zh' || lang === 'zh-x-sichuan' || lang === 'yue' || lang === 'nan' || HAK_TEOCHEW.test(lang)) {
+    if (lang === 'ii' || lang === 'zh' || lang === 'zh-x-sichuan' || lang === 'yue' || lang === 'nan' || HAK_TEOCHEW.test(lang)) {
+      var isSyllableChar = lang === 'ii' ? function (cp) { return cp >= 0xa000 && cp <= 0xa48c; } : isHanCode;
       rawChunks.forEach(function (chunk) {
         var i = 0;
         while (i < chunk.length) {
@@ -4225,7 +4348,7 @@
           if (nextTwo === '+~' || nextTwo === '+*') { tokens.push(nextTwo); i += 2; continue; }
           if (ch === '+') { tokens.push('+'); i++; continue; }
           if (SLUR_RE.test(ch)) { tokens.push('-'); i++; continue; }
-          if (isHanCode(cp)) {
+          if (isSyllableChar(cp)) {
             var han = ch; i += clen;
             if (chunk[i] === '\uE000') {
               var hEnd = chunk.indexOf('\uE001', i);
@@ -4235,13 +4358,17 @@
             continue;
           }
           var buf = '';
-          while (i < chunk.length && !isHanCode(chunk.codePointAt(i)) && chunk[i] !== '\uE000' &&
+          while (i < chunk.length && !isSyllableChar(chunk.codePointAt(i)) && chunk[i] !== '\uE000' &&
               !SLUR_RE.test(chunk[i]) && chunk[i] !== '+') {
             var bcl = chunk.codePointAt(i) > 0xffff ? 2 : 1;
             buf += chunk.slice(i, i + bcl); i += bcl;
           }
           if (buf) {
-            if (SPECIAL_RE.test(buf)) tokens.push(buf.toUpperCase() === 'SP' ? 'SP' : buf.toUpperCase() === 'AP' ? 'AP' : buf.toLowerCase());
+            if (lang === 'ii' && !NSG.specialPhone(buf, lang)) {
+              buf.split(/['’]/).filter(Boolean).forEach(function (word) {
+                splitYiRoman(word).forEach(function (part) { tokens.push(part); });
+              });
+            } else if (SPECIAL_RE.test(buf)) tokens.push(buf.toUpperCase() === 'SP' ? 'SP' : buf.toUpperCase() === 'AP' ? 'AP' : buf.toLowerCase());
             else if (HAK_TEOCHEW.test(lang) && /^[a-zê1-8ˊˇˋ'’]+$/i.test(buf.normalize('NFC'))) {
               var romanTokens = buf.normalize('NFC').match(DIALECT_ROMAN);
               if (romanTokens) tokens.push.apply(tokens, romanTokens);
@@ -4416,7 +4543,7 @@
   NSG.langName = { zh: '普通话', 'zh-x-sichuan': '四川话（成都音）', yue: '粤语', ja: '日语', en: '英语', de: '德语', pl: '波兰语',
     ru: '俄罗斯语', uk: '乌克兰语', fi: '芬兰语', es: '西班牙语', pt: '葡萄牙语', it: '意大利语', fr: '法语', ro: '罗马尼亚语',
     nan: '闽南语', hak: '客家话（四县腔）', 'nan-x-teochew': '潮州话（府城音）',
-    ko: '朝鲜语', vi: '越南语', fil: '菲律宾语（他加禄语）', id: '印尼语',
+    ii: '彝语（凉山规范音）', ko: '朝鲜语', vi: '越南语', fil: '菲律宾语（他加禄语）', id: '印尼语',
     ms: '马来语', th: '泰语', eo: '世界语', tok: '道本语', asaxi: 'Asaxi', xdi8: '希顶语', tlh: '克林贡语', ithkuil: '伊斯奎尔语' };
 
   var LANG_SHORT_CODES = {

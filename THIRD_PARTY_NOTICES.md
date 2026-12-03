@@ -11,6 +11,8 @@
 
 ## 离线字典
 
+凉山彝语音素器内置了 Unicode 字符名中的规范彝文拼音，并单独处理 U+A015 重文号。字音规则参考 Dennis Walters 等人的诺苏语拼写表及 Edmondson、Esling 与拉玛滋偌的语音研究。[Unicode 字表](https://www.unicode.org/charts/PDF/UA000.pdf) · [Unicode License V3](assets/licenses/unicode-v3.txt) · [重文号用法](https://www.unicode.org/L2/L2004/04293-a015.pdf) · [SIL 拼写表](https://writingsystems.info/scrlang/graphemes/ii-latn/) · [Nuosu Yi](https://doi.org/10.1017/S0025100315000444)
+
 | 文件 | 来源与许可 |
 | --- | --- |
 | `js/data/en.js` | Carnegie Mellon University 的 CMUdict。完整版权和许可声明保留在文件头。 [上游许可](https://github.com/cmusphinx/cmudict/blob/master/LICENSE) |

@@ -198,7 +198,7 @@
   };
   NSG.specialPhone = function (text, lang) {
     var s = String(text === undefined ? '' : text).trim();
-    if (/^br$/i.test(s) || s === 'AP' || (!/^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ithkuil|ko|vi|pl|ru|uk|fi|eo|tok|asaxi|es|pt|it|fr|ro|fil|id|ms|th)$/.test(lang || '') && /^ap$/i.test(s))) return 'br';
+    if (/^br$/i.test(s) || s === 'AP' || (!/^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|ii|xdi8|tlh|ithkuil|ko|vi|pl|ru|uk|fi|eo|tok|asaxi|es|pt|it|fr|ro|fil|id|ms|th)$/.test(lang || '') && /^ap$/i.test(s))) return 'br';
     // 希顶语（xdi8）的聊天字母表把 b、r、1~5 均用作有效音素字母，因此不将 br1~br5 抢占为呼吸。
     if (/^br[1-5]$/i.test(s) && lang !== 'xdi8') return s.toLowerCase();
     if (/^SP$/i.test(s)) return 'SP';
@@ -547,6 +547,15 @@
   P.tlh_tlh = AF(4200, 2200, 0.26, false);                                                                      // tlh /t͡ɬ/
   Object.assign(P.tlh_tlh, { dur: 135, closure: 0.26, pl: 'alv' });
   variant('r_tlh', 'dx', { dur: 64, pl: 'alv', taps: 2 });                                                      // r /r/
+
+  // Liangshan Yi fricated vowels. The tense counterparts have a more open/retracted resonance.
+  P.u_ii = V3([350, 1080, 2320], 0.06);
+  P.ur_ii = V3([460, 1150, 2120], 0.05);
+  P.y_ii = V3([360, 1650, 2550], 0);
+  P.yr_ii = V3([480, 1450, 2360], 0);
+  variant('yRet_ii', '1r', { na: { f: 3100, b: 1100, g: 0.04, v: true } });
+  P.u_ii.na = P.ur_ii.na = { f: 2200, b: 1500, g: 0.05, v: true };
+  P.y_ii.na = P.yr_ii.na = { f: 4900, b: 1400, g: 0.04, v: true };
 
   NSG.PHONES = P;
 

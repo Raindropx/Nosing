@@ -2323,7 +2323,10 @@
           var nextNasal = nasalTract && !(ph.nz >= 0.5) && c2 + 1 < phones.length && notePhone(phones[c2 + 1]).t === 'N' ?
             notePhone(phones[c2 + 1]) : null;
           var isStudioZhCodaVowel = !!(studioMode && zhNasalCoda && c2 === nuc && nextNasal);
-          ev.push({ t0: t0, t1: t1, kind: 'V', pairs: ph.nz >= 0.5 ? nasalVowelPairs(fm.pairs) : fm.pairs, av: (phones[c2] === 'J_ro' ? 0.35 : 1) * segmentComp, fric: 0, nasal: ph.nz || 0,
+          var vowelNoise = noteLang === 'ii' && ph.na;
+          ev.push({ t0: t0, t1: t1, kind: 'V', pairs: ph.nz >= 0.5 ? nasalVowelPairs(fm.pairs) : fm.pairs, av: (phones[c2] === 'J_ro' ? 0.35 : 1) * segmentComp,
+            fric: vowelNoise ? vowelNoise.g : 0, fc: vowelNoise ? vowelNoise.f : undefined,
+            fbw: vowelNoise ? vowelNoise.b : undefined, nasal: ph.nz || 0,
             shortNasalApproach: studioIn && c2 === nuc,
             az: ph.nz >= 0.5 ? nasalVowelNz(ph, timbre)[1] : 0,
             closeNasal: nextNasal ? (isStudioZhCodaVowel ? 0.52 : 0.48) : 0,

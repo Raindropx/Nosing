@@ -878,6 +878,7 @@
     if (/^yue(?:-|$)/.test(key)) return 'yue';
     if (/^ko(?:-|$)/.test(key)) return 'ko';
     if (/^vi(?:-|$)/.test(key)) return 'vi';
+    if (/^(?:ii|iii)(?:-|$)/.test(key) || /^(?:yi|nuosu(?: yi)?|(?:sichuan|liangshan|northern) yi|[凉涼]山彝[语語]|彝[语語](?:（[凉涼]山[规規]范音）)?|ꆈꌠꉙ)$/.test(key)) return 'ii';
     if (/^(?:tok|toki[- ]?pona)(?:-|$)/.test(key) || key === '道本语') return 'tok';
     if (key === 'asaxi' || key === 'art-x-asaxi') return 'asaxi';
     return { en: 'en', eng: 'en', english: 'en', '英语': 'en', '英語': 'en', '英文': 'en',
@@ -890,7 +891,8 @@
   function phonemizerLang(value) {
     var name = String(value || '');
     var code = importLang(name);
-    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ithkuil)$/.test(code)) return code;
+    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|ii|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ithkuil)$/.test(code)) return code;
+    if (/Nuosu|彝[语語]|(?:Sichuan|Liangshan|Northern)[ -]?Yi/i.test(name)) return 'ii';
     if (/Hakka/i.test(name)) return 'hak';
     if (/Teochew|Chaozhou/i.test(name)) return 'nan-x-teochew';
     if (/Minnan|Hokkien|Taiwanese|闽南|閩南|台[語语]|臺[語语]/i.test(name)) return 'nan';
@@ -1311,6 +1313,7 @@
 
     var joinedAll = feat.origWords.join(' ');
     // 1. Dedicated non-Latin scripts
+    if (/[\ua000-\ua48c]/.test(joinedAll)) return 'ii';
     if (/[\uf8d0-\uf8e9]/.test(joinedAll)) return 'tlh';
     if (/[\ue021-\ue02f\ue031-\ue03f\ue041-\ue08d\ue090-\ue09d\ue0a0-\ue0ad]/.test(joinedAll)) return 'xdi8';
     if (/[\u0e01-\u0e5b]/.test(joinedAll)) return 'th';

@@ -1302,12 +1302,14 @@
     renderLayerList();
   }
 
-  function layerLyricPreview(notes) {
+  function layerLyricPreview(tr) {
+    var notes = tr.notes, selected = trackPhonemizer(tr);
     if (!notes || !notes.length) return t('layer.emptyPreview', null, '空音层 · 点击进入编辑');
     var words = [];
     for (var i = 0; i < notes.length && words.join('').length < 18; i++) {
-      var lyr = notes[i].lyric;
-      if (lyr && !/^(?:-|‿|=|\+|\+~|\+\*|SP|br[1-5]?|AP)$/i.test(lyr)) words.push(lyr);
+      var note = notes[i], lyr = note.lyric;
+      var lang = note.noteLang || (note.langSource === 'note' && note.lang) || selected || note.lang || trackLang(tr);
+      if (lyr && !/^(?:-|‿|=|\+|\+~|\+\*)$/.test(lyr) && !NSG.specialPhone(lyr, lang)) words.push(lyr);
     }
     var txt = words.join(' ').trim();
     return t('layer.noteCount', { n: notes.length }, notes.length + ' 音符') + (txt ? ' · ' + txt.slice(0, 20) : '');
@@ -1411,7 +1413,7 @@
 
       var info = document.createElement('div');
       info.className = 'layer-info';
-      info.textContent = layerLyricPreview(tr.notes);
+      info.textContent = layerLyricPreview(tr);
 
       var actions = document.createElement('div');
       actions.className = 'layer-actions';
@@ -3825,7 +3827,7 @@
       return {
         start: at + k, dur: 1,
         pitch: NSG.COMPOSE.degToMidi(tonic, degs, step),
-        lyric: s.text, phones: s.phones, phonesSource: state.score.lang === 'zh' ? 'auto' : undefined, vel: 96, vib: 0.5
+        lyric: s.text, phones: s.phones, phonesSource: /^(zh|ii)$/.test(state.score.lang) ? 'auto' : undefined, vel: 96, vib: 0.5
       };
     });
 
@@ -5919,7 +5921,7 @@
 
   var NOTE_LANG_LIST = [
     'zh', 'yue', 'ja', 'en', 'de', 'pl', 'ru', 'uk', 'fi', 'es', 'pt', 'it', 'fr', 'ro',
-    'nan', 'hak', 'nan-x-teochew', 'zh-x-sichuan', 'ko', 'vi', 'fil', 'id', 'ms', 'th',
+    'nan', 'hak', 'nan-x-teochew', 'zh-x-sichuan', 'ko', 'ii', 'vi', 'fil', 'id', 'ms', 'th',
     'tok', 'eo', 'asaxi', 'xdi8', 'tlh', 'ithkuil'
   ];
 
