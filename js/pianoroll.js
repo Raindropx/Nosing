@@ -25,6 +25,17 @@
     return Math.round(v * 1e6) / 1e6;
   }
 
+  var defaultPxBeat = 88;
+
+  function drawNoteLyric(c, note, x, y, width, height, fontSize) {
+    c.save();
+    c.beginPath(); c.rect(x + 3, y + 1, width - 5, height - 2); c.clip();
+    c.font = Math.min(fontSize, width - 6) + 'px Tahoma, "Microsoft YaHei", sans-serif';
+    c.textBaseline = 'middle';
+    c.fillText(String(note.lyric || 'a').replace(/\s*\[[^\]]*\]/g, ''), x + 4, y + height / 2);
+    c.restore();
+  }
+
   function PianoRoll(canvas, scrollbar) {
     this.cv = canvas;
     this.viewCtx = canvas.getContext('2d');
@@ -43,7 +54,7 @@
     this.forceSnap = false;
     this.relativeMotion = false;
     this.isPlaying = false;
-    this.pxBeat = 88;
+    this.pxBeat = defaultPxBeat;
     this.rowH = 20;
     this.lowPitch = 40;
     this.scrollBeat = 0;
@@ -840,6 +851,10 @@
         c.fillText('♩=' + Math.round(this.tempos[ti].bpm), tx + 3, 22);
       }
     }
+    // 字号随行高缩放；横向拉宽时温和放大，并给音符边框留出空间。
+    var lyricScaleX = Math.max(0.85, Math.pow(this.pxBeat / defaultPxBeat, 0.2));
+    var lyricSize = Math.min(this.rowH - 4, this.rowH * 0.6 * lyricScaleX);
+    var ghostLyricSize = Math.min(this.rowH - 5, this.rowH * 0.55 * lyricScaleX);
     // 其他可见音层的淡色背景音符（类似 MidiEditor / PS 底层参考）
     if (this.ghostTracks && this.ghostTracks.length) {
       this.ghostTracks.forEach(function (gt) {
@@ -864,11 +879,7 @@
           if (gwd > 22) {
             c.globalAlpha = 0.62;
             c.fillStyle = T.noteText;
-            c.font = Math.min(11, self.rowH - 5) + 'px Tahoma, "Microsoft YaHei", sans-serif';
-            c.save();
-            c.beginPath(); c.rect(gx + 3, gy + 1, gwd - 5, self.rowH - 2); c.clip();
-            c.fillText(String(gn.lyric || 'a').replace(/\s*\[[^\]]*\]/g, ''), gx + 4, gy + self.rowH - 3);
-            c.restore();
+            drawNoteLyric(c, gn, gx, gy, gwd, self.rowH, ghostLyricSize);
           }
         });
         c.restore();
@@ -963,11 +974,7 @@
       }
       if (wd > 16) {
         c.fillStyle = selected ? NP.noteSelText : NP.noteText;
-        c.font = Math.min(12, self.rowH - 4) + 'px Tahoma, "Microsoft YaHei", sans-serif';
-        c.save();
-        c.beginPath(); c.rect(x + 3, y + 1, wd - 5, self.rowH - 2); c.clip();
-        c.fillText(String(n.lyric || 'a').replace(/\s*\[[^\]]*\]/g, ''), x + 4, y + self.rowH - 3);
-        c.restore();
+        drawNoteLyric(c, n, x, y, wd, self.rowH, lyricSize);
       }
       /* 延音符：左侧标记条 */
       if (isSlur) {
