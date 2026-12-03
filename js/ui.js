@@ -5920,7 +5920,7 @@
   var NOTE_LANG_LIST = [
     'zh', 'yue', 'ja', 'en', 'de', 'pl', 'ru', 'uk', 'fi', 'es', 'pt', 'it', 'fr', 'ro',
     'nan', 'hak', 'nan-x-teochew', 'zh-x-sichuan', 'ko', 'vi', 'fil', 'id', 'ms', 'th',
-    'tok', 'eo', 'asaxi', 'xdi8', 'tlh'
+    'tok', 'eo', 'asaxi', 'xdi8', 'tlh', 'ithkuil'
   ];
 
   var noteLanguageRequests = new WeakMap();

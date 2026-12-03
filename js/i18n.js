@@ -1301,6 +1301,7 @@
     'langs.asaxi': 'Asaxi',
     'langs.xdi8': 'Shidinn (Xdi8)',
     'langs.tlh': 'Klingon',
+    'langs.ithkuil': 'New Ithkuil',
 
     /* ---- Timbre Presets ---- */
     'presets.base.name': 'Reference',
@@ -2893,6 +2894,7 @@
     'langs.asaxi': 'Asaxi',
     'langs.xdi8': '希頂語',
     'langs.tlh': '克林貢語',
+    'langs.ithkuil': '伊斯奎爾語',
     'presets.base.name': '基準',
     'presets.base.desc': '中性基準音色：均衡・素朴、音色比較用',
     'presets.m1.name': '男声1',
@@ -4450,6 +4452,7 @@
     'langs.asaxi': 'Asaxi',
     'langs.xdi8': '히딩어',
     'langs.tlh': '클링온어',
+    'langs.ithkuil': '이스쿠일어',
 
     /* ---- Timbre Presets ---- */
     'presets.base.name': '기준',

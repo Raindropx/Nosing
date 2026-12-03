@@ -23,6 +23,7 @@
     tlh: "jih soh ghah 'oh mah tlhih chah bih 'e' net je joq pagh 'ej qoj 'ach 'a vaj ghiq ngugh pa' nadev nuqdaq nuq 'iv chay' qatlh ghorgh hija' hislah ghobe' qo' luq".split(' '),
     eo: 'la kaj aŭ sed de da al el en kun sen por per pri sur sub ĉe ĝis je ke se do mi vi li ŝi ĝi ni ili si ne'.split(' '),
     tok: ('li e la pi o en anu taso kin').split(/\s+/),
+    ithkuil: [],
     asaxi: [], // 词类需词典判定；不沿用普通话虚词表。
     es: 'a al con de del el en la las los lo no o para por que se si sin su un una y yo'.split(' '),
     pt: 'a ao as com da das de do dos e ela ele em eu na nas no nos não o os ou para por que se sem um uma'.split(' '),
@@ -1129,7 +1130,7 @@
 
     /* 先按标点切句，再把过长的句子切开（一口气唱不完） */
     // Asaxi m.m / n.n 是重鼻音的音节界，不是句号；保留给 G2P。
-    var sentenceBreak = /^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|tlh)$/.test(lang) ? /[，。、；：！？,.;:!?¡¿…—~ฯ๚๛\uf8fd\uf8fe\n\r]+|(?<![\p{L}\p{M}'’\uf8d0-\uf8e9])-|-(?![\p{L}\p{M}'’\uf8d0-\uf8e9])/u :
+    var sentenceBreak = /^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|tlh|ithkuil)$/.test(lang) ? /[，。、；：！？,.;:!?¡¿…—~ฯ๚๛\uf8fd\uf8fe\n\r]+|(?<![\p{L}\p{M}'’\uf8d0-\uf8e9])-|-(?![\p{L}\p{M}'’\uf8d0-\uf8e9])/u :
       /[，。、；：！？,.;:!?…—\-~\n\r]+/;
 
     if (opt.fullSong) {

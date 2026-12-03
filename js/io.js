@@ -855,6 +855,7 @@
     if (/^(?:zh-min-)?nan(?:-|$)/.test(key) || /^(minnan|min-nan|hokkien|taiwanese|闽南[話话語语]?|閩南[話话語语]?|台[語语湾灣]?[話话]?|臺[語语灣]?[話话]?)$/.test(key)) return 'nan';
     if (/^(?:zh|cmn)-x-(?:sichuan|chengdu)$/.test(key) || /^(sichuan(?:ese)?|chengdu|四川[話话語语]?|成都[話话語语]?|蜀[語语]|川[話话])$/.test(key)) return 'zh-x-sichuan';
     if (/^(?:art-x-)?(?:xdi8|shidinn|xiding)$/.test(key) || /^(希[顶頂][語语]?)$/.test(key)) return 'xdi8';
+    if (/^(?:art-x-)?(?:new[- ]?)?ithkuil$/.test(key) || /^伊斯奎[尔爾][语語]$/.test(key)) return 'ithkuil';
     if (/^(?:tlh|tlhingan(?:-hol)?|klingon|piqad)(?:-|$)/.test(key) || /^(克林[贡貢][語语]?)$/.test(key)) return 'tlh';
     if (/^eo(?:-|$)/.test(key) || /^(epo|esperanto|世界语)$/.test(key)) return 'eo';
     if (/^de(?:-|$)/.test(key) || /^(deu|ger|german|deutsch|德语)$/.test(key)) return 'de';
@@ -889,12 +890,13 @@
   function phonemizerLang(value) {
     var name = String(value || '');
     var code = importLang(name);
-    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh)$/.test(code)) return code;
+    if (/^(eo|fi|es|pt|it|fr|ro|fil|id|ms|th|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ithkuil)$/.test(code)) return code;
     if (/Hakka/i.test(name)) return 'hak';
     if (/Teochew|Chaozhou/i.test(name)) return 'nan-x-teochew';
     if (/Minnan|Hokkien|Taiwanese|闽南|閩南|台[語语]|臺[語语]/i.test(name)) return 'nan';
     if (/Sichuan|Chengdu|四川|成都/i.test(name)) return 'zh-x-sichuan';
     if (/Xdi8|Shidinn|希[顶頂]/i.test(name)) return 'xdi8';
+    if (/Ithkuil|伊斯奎[尔爾]/i.test(name)) return 'ithkuil';
     if (/Klingon|tlhIngan|pIqaD|克林[贡貢]/i.test(name)) return 'tlh';
     if (/Esperanto/i.test(name)) return 'eo';
     if (/(?:^|[.\s])(?:Finnish|Suomi)/i.test(name)) return 'fi';

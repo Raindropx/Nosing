@@ -1341,6 +1341,7 @@
     if (id === 'gh_tlh') return 'gh_tlh';
     if (id === 'r_de') return 'r_de';
     if (id === 'r_fr') return 'r_fr';
+    if (id === 'lh_ith') return 'lh_ith';
     return '';
   }
   function isGeminatePair(id1, id2) {
@@ -1549,12 +1550,18 @@
         } else if (gi > 0 && geminateRole[gi - 1] === 'first') {
           geminateRole[gi] = 'second';
         }
-        if (noteInfo.hasVowel && gi > nuclei[0] && nuclei.indexOf(gi) < 0 && NSG.phoneOf(phones[gi]).t !== 'V') {
-          var nextC = gi + 1 < phones.length
-            ? (nuclei.indexOf(gi + 1) < 0 && NSG.phoneOf(phones[gi + 1]).t !== 'V' ? phones[gi + 1] : '')
-            : (gi > nuc ? nextOnsetId : '');
-          if (geminateRole[gi] !== 'second' && nextC) {
-            if (isGeminatePair(phones[gi], nextC)) geminateRole[gi] = 'first';
+        if (noteInfo.hasVowel && nuclei.indexOf(gi) < 0 && NSG.phoneOf(phones[gi]).t !== 'V') {
+          if (gi > nuclei[0]) {
+            var nextC = gi + 1 < phones.length
+              ? (nuclei.indexOf(gi + 1) < 0 && NSG.phoneOf(phones[gi + 1]).t !== 'V' ? phones[gi + 1] : '')
+              : (gi > nuc ? nextOnsetId : '');
+            if (geminateRole[gi] !== 'second' && nextC) {
+              if (isGeminatePair(phones[gi], nextC)) geminateRole[gi] = 'first';
+            }
+          } else if (noteLang === 'ithkuil' && gi + 1 < nuclei[0] && geminateRole[gi] !== 'second' &&
+              phones[gi] === phones[gi + 1] && NSG.phoneOf(phones[gi]).t !== 'S' &&
+              isGeminatePair(phones[gi], phones[gi + 1])) {
+            geminateRole[gi] = 'first';
           }
         }
       }
@@ -1659,8 +1666,8 @@
           return (zhNasalCoda === 'n' ? 0.105 : 0.125) * consScale;
         }
         // 留出可辨认的唇齿擦音尾；短音仍服从 55% 的辅音总预算。
-        if ((isEnglish || isRomance || isEsperanto) && /^(f|fy_ru)$/.test(phones[index])) return 0.115 * consScale;
-        if ((isEnglish || isRomance || isEsperanto || noteLang === 'tlh') && /^(v|vy_ru)$/.test(phones[index])) return 0.095 * consScale;
+        if ((isEnglish || isRomance || isEsperanto || noteLang === 'ithkuil') && /^(f|fy_ru)$/.test(phones[index])) return 0.115 * consScale;
+        if ((isEnglish || isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil') && /^(v|vy_ru)$/.test(phones[index])) return 0.095 * consScale;
         if (isGermanAspStop(index)) return (phones[index] === 't' ? 0.092 : 0.098) * consScale;
         function adaptiveMedialDur(base, cap, shortFrac) {
           if (dur > 0.50) return Math.min(cap, base + (dur - 0.50) * (cap - base));
@@ -1726,10 +1733,10 @@
       function segmentDur(index) {
         var d0 = baseSegmentDur(index), role = geminateRole[index], phone = NSG.phoneOf(phones[index]);
         if (role === 'first') {
-          // Finnish and Italian geminates extend the hold before the single release; stops extend closure,
+          // Finnish, Italian and New Ithkuil geminates extend the hold before the single release; stops extend closure,
           // and the Finnish trill keeps trilling across both halves.
-          if (phone.t === 'S' || phone.t === 'A') return d0 * stopClosureRatio(index) * (noteLang === 'fi' ? 1.8 : noteLang === 'it' ? 1.65 : 0.50);
-          return d0 * (noteLang === 'fi' ? 1 : noteLang === 'it' ? 0.95 : 0.45);
+          if (phone.t === 'S' || phone.t === 'A') return d0 * stopClosureRatio(index) * (noteLang === 'fi' ? 1.8 : (noteLang === 'it' || noteLang === 'ithkuil') ? 1.65 : 0.50);
+          return d0 * (noteLang === 'fi' ? 1 : (noteLang === 'it' || noteLang === 'ithkuil') ? 0.95 : 0.45);
         }
         if (role === 'second') {
           if (phone.t === 'S' || phone.t === 'A') return d0 * (1 - 0.50 * stopClosureRatio(index));
@@ -2411,7 +2418,7 @@
           // 闪音 ɾ：舌尖轻碰齿龈，声带不停。声道短暂收向齿龈音轨、电平快速下沉约 10dB，
           // 再随一个很弱的带声小爆破放开。没有静音，所以不会与 t/d 的闭塞混同。
           var tapNb = clear === 'T' ? locusNeighbour(phones, c2, notePhone) : null;
-          var fiTapPairs = !locus && (noteLang === 'fi' || noteLang === 'tlh') && ph.pl ? locusPairs(ph, nearestVowel(c2), timbre) : null;
+          var fiTapPairs = !locus && (noteLang === 'fi' || noteLang === 'tlh' || noteLang === 'ithkuil') && ph.pl ? locusPairs(ph, nearestVowel(c2), timbre) : null;
           var tapPairs = (clear === 'T' && japaneseTapPairs(tapNb, timbre)) || locus || fiTapPairs || consonantPairs;
           var tapVowel = consonantPairsVowel(c2);
           var tapAv = hasVowel ? relLevel(tapPairs, tapVowel, TAP_LEVEL) : 0.3;
@@ -2442,14 +2449,15 @@
             }
           }
         } else if (ph.t === 'F') {
-          var labiodental = ((isEnglish || isRomance || isEsperanto) && /^(f|v|fy_ru|vy_ru)$/.test(phones[c2])) ||
+          var labiodental = ((isEnglish || isRomance || isEsperanto || noteLang === 'ithkuil') && /^(f|v|fy_ru|vy_ru)$/.test(phones[c2])) ||
             ((noteLang === 'hak' || noteLang === 'zh-x-sichuan' || noteLang === 'tlh') && phones[c2] === 'v');
-          var enVoicedFric = ((noteLang === 'en' || isEsperanto) && /^(dh|z|zh)$/.test(phones[c2])) ||
+          var enVoicedFric = ((noteLang === 'en' || isEsperanto || noteLang === 'ithkuil') && /^(dh|z|zh)$/.test(phones[c2])) ||
             (isRomance && /^(z|zh)$/.test(phones[c2])) ||
             ((noteLang === 'zh-x-sichuan' || noteLang === 'xdi8') && phones[c2] === 'z');
           var germanVelar = /^(x_de|x_pl|x_ru|x_uk|H_tlh)$/.test(phones[c2]);
           var spanishVelar = phones[c2] === 'x_es';
-          var germanR = (noteLang === 'de' && phones[c2] === 'r_de') || (noteLang === 'fr' && phones[c2] === 'r_fr') || phones[c2] === 'gh_tlh';
+          var germanR = (noteLang === 'de' && phones[c2] === 'r_de') ||
+            ((noteLang === 'fr' || noteLang === 'ithkuil') && phones[c2] === 'r_fr') || phones[c2] === 'gh_tlh';
           var mandarinH = isMandarinLike && phones[c2] === 'h' && onsetCons;
           var mandarinMedialH = mandarinH && c2 === 0 && !!prevChain &&
             Math.abs(prevChain.endSec - start) < 1e-4 && ev.length > 0 && ev[ev.length - 1].av > 0;
@@ -2471,7 +2479,7 @@
           // 通用擦音表是一组 /ə/ 式的固定峰；有部位信息时改用随相邻元音变化的音轨。
           // 英语 /v/ 的弱带声已按相邻元音声道单独标定，保持不变。
           if (locus && !(labiodental && ph.na.v && ph.pl !== 'pal')) frictionPairs = locus;
-          else if ((isRomance || isEsperanto || noteLang === 'tlh' || (noteLang === 'fi' && ph.pl === 'glo')) && !locus && !(labiodental && ph.na.v) && ph.pl) {
+          else if ((isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil' || (noteLang === 'fi' && ph.pl === 'glo')) && !locus && !(labiodental && ph.na.v) && ph.pl) {
             var nbFric = nearestVowel(c2);
             if (nbFric) {
               frictionPairs = ph.pl === 'glo' ? NSG.formantsOf(nbFric, timbre, SR).pairs : (locusPairs(ph, nbFric, timbre) || frictionPairs);
@@ -2526,7 +2534,8 @@
               fric: 0, nasal: 0, voiceTau: voicedAffricate ? 0.006 : undefined,
               fc: ph.na ? ph.na.f : 4000, fbw: ph.na ? ph.na.b : 1200 });
           }
-          var englishAffricate = (isEnglish || isRomance || isEsperanto || noteLang === 'tlh') && /^(ch_en|jh_en)$/.test(phones[c2]);
+          var englishAffricate = (isEnglish || isRomance || isEsperanto || noteLang === 'tlh' || noteLang === 'ithkuil') && /^(ch_en|jh_en)$/.test(phones[c2]);
+          var ithAspAffr = noteLang === 'ithkuil' && /^(tsh|chx_ax)$/.test(phones[c2]);
           var klingonUvularAffricate = phones[c2] === 'Q_tlh';
           // 普通话 c / ch：前段保留摩擦，后段转为后接元音塑形的送气；
           // 普通话 zh：加强闭塞并略收摩擦，与送气 ch 及擦音 sh 拉开。
@@ -2604,6 +2613,16 @@
                 if (mandarinQ) { aspRelease.aspEnd = 0.96; aspRelease.aspFricFloor = 0.22; }
                 aspRelease.tn = tractNoiseGain(aspRelease.aspPairs, timbre, mandarinCh ? 0.28 : mandarinQ ? 0.18 : 0.22);
               }
+            } else if (ithAspAffr) {
+              var ithAspRelease = ev[ev.length - 1];
+              var ithAspNb = affrNeighbour || nearestVowel(c2);
+              ithAspRelease.aspPairs = ithAspNb ? NSG.formantsOf(ithAspNb, timbre, SR).pairs : basePairs;
+              ithAspRelease.aspStart = 0.42;
+              ithAspRelease.aspEnd = 0.90;
+              ithAspRelease.aspFricFloor = 0.20;
+              var ithTnLp = phones[c2] === 'tsh' ? 4600 : 4400;
+              ithAspRelease.tnLpHz = ithTnLp;
+              ithAspRelease.tn = tractNoiseGain(ithAspRelease.aspPairs, timbre, 0.22, ithTnLp, 2);
             }
           }
         } else {

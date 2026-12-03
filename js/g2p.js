@@ -17,7 +17,7 @@
   var ROMANCE_LANG = /^(es|pt|it|fr|ro)$/;
   var SOUTHEAST_ASIAN_LANG = /^(fil|id|ms|th)$/;
   NSG.isWordPhonemizer = function (lang) {
-    return /^(en|de|pl|ru|uk|fi|eo|tok|asaxi|xdi8|tlh)$/.test(lang) || ROMANCE_LANG.test(lang) || SOUTHEAST_ASIAN_LANG.test(lang);
+    return /^(en|de|pl|ru|uk|fi|eo|tok|asaxi|xdi8|tlh|ithkuil)$/.test(lang) || ROMANCE_LANG.test(lang) || SOUTHEAST_ASIAN_LANG.test(lang);
   };
 
   function sameStringArray(a, b) {
@@ -1278,18 +1278,104 @@
     });
   }
 
+  // New Ithkuil romanization: https://ithkuil.net/newithkuil_01_phonology.htm
+  var ITH_VOWEL = { a: 'a_j', ä: 'ae', e: 'e_rom', ë: '@', i: 'i', o: 'o_rom', ö: 'oe_fr', u: 'u', ü: 'u_bar_xd' };
+  var ITH_STRESSED = { á: 'a', â: 'ä', é: 'e', ê: 'ë', í: 'i', ó: 'o', ô: 'ö', ú: 'u', û: 'ü' };
+  var ITH_GRAVE = { à: 'a', è: 'e', ì: 'i', ò: 'o', ù: 'u' };
+  var ITH_CONSONANT = { p: 'b', b: 'bv', t: 'd', d: 'dv', k: 'g', g: 'gv', "'": 'q',
+    f: 'f', v: 'v', ţ: 'th', ḑ: 'dh', s: 's', z: 'z', š: 'sh', ž: 'zh', ç: 'ch_de', x: 'x_de',
+    h: 'h', ļ: 'lh_ith', c: 'ts', ẓ: 'dz', č: 'ch_en', j: 'jh_en', m: 'm', n: 'n', ň: 'ng',
+    r: 'dx', l: 'l', w: 'w', y: 'jj', ř: 'r_fr' };
+  var ITH_DIPHTHONG = /^(?:[aeëou]i|[aeëoi]u)$/;
+  var ITH_ASPIRATED = { p: 'ph', t: 't_h', k: 'kh', c: 'tsh', č: 'chx_ax' };
+
+  function ithkuilPart(part, leadingPhones) {
+    var spelling = part.toLowerCase().replace(/[’ʼ]/g, "'")
+      .replace(/t\u0355|[ṭŧț]/g, 'ţ')
+      .replace(/d[\u0355\u0326]|[ḍđ]/g, 'ḑ')
+      .replace(/n\u0355|ṇ/g, 'ň')
+      .replace(/r\u0355|ṛ/g, 'ř')
+      .replace(/l[\u0355\u0326]|[łḷ]/g, 'ļ')
+      .replace(/ż/g, 'ẓ');
+    var chars = Array.from(spelling);
+    var letters = chars.map(function (ch) {
+      return ITH_STRESSED[ch] || ITH_GRAVE[ch] || ch;
+    });
+    var phones = leadingPhones ? leadingPhones.slice() : [], starts = [0], lastNucleus = -1, stress = -1;
+    if (!phones.length && ITH_VOWEL[letters[0]]) phones.push('q_vi');
+    for (var i = 0; i < letters.length; i++) {
+      var ch = letters[i], next = letters[i + 1], prev = letters[i - 1];
+      if (ITH_VOWEL[ch]) {
+        if (lastNucleus >= 0) starts.push(Math.max(lastNucleus + 1, phones.length - 1));
+        if (ITH_STRESSED[chars[i]]) stress = starts.length - 1;
+        var phone = ITH_VOWEL[ch];
+        if (ch === 'i' && (prev === 'y' || next === 'y')) phone = 'I';
+        if (ch === 'u' && (prev === 'w' || next === 'w')) phone = 'U';
+        phones.push(phone);
+        if (!ITH_VOWEL[prev] && ITH_DIPHTHONG.test(ch + next) &&
+            !ITH_GRAVE[chars[i]] && !ITH_STRESSED[chars[i + 1]] && !ITH_GRAVE[chars[i + 1]]) {
+          phones.push(next === 'i' ? 'I_rom' : 'U_rom');
+          i++;
+        }
+        lastNucleus = phones.length - 1;
+      } else if (ITH_ASPIRATED[ch] && next === 'h' && !(ITH_VOWEL[prev] && ITH_VOWEL[letters[i + 2]])) {
+        phones.push(ITH_ASPIRATED[ch]);
+        i++;
+      } else if (ch === 'r' && next === 'r') {
+        phones.push('rr_es');
+        i++;
+      } else if (ITH_CONSONANT[ch]) {
+        phones.push(ch === 'n' && /^[kgx]$/.test(next) ? 'ng' : ITH_CONSONANT[ch]);
+      } else return null;
+    }
+    if (lastNucleus < 0) return { phones: phones, groups: [] };
+    if (stress < 0) stress = Math.max(0, starts.length - 2);
+    return {
+      phones: phones,
+      groups: starts.map(function (start, i) {
+        return { phones: phones.slice(start, starts[i + 1]), stress: i === stress };
+      })
+    };
+  }
+
+  function ithkuilWord(word) {
+    var parts = word.split('-').filter(Boolean);
+    if (!parts.length) return [];
+    var groups = [], pending = [];
+    for (var p = 0; p < parts.length; p++) {
+      var parsed = ithkuilPart(parts[p], pending);
+      if (!parsed) return [];
+      if (!parsed.groups.length) {
+        pending = parsed.phones;
+        continue;
+      }
+      pending = [];
+      groups = groups.concat(parsed.groups);
+    }
+    if (!groups.length) return [];
+    if (pending.length) {
+      groups[groups.length - 1].phones = groups[groups.length - 1].phones.concat(pending);
+    }
+    return groups.map(function (item, i) {
+      return { text: groups.length === 1 ? word : word + '#' + (i + 1), word: word,
+        roman: item.phones.join(' '), phones: item.phones, stress: item.stress };
+    });
+  }
+
   function conlang(text, lang) {
     if (lang === 'xdi8') return xdi8Text(text);
     if (lang === 'tlh') return klingonText(text);
     var words = text.normalize('NFC').match(lang === 'eo' ? /[a-zĉĝĥĵŝŭ]+(?:[-'’][a-zĉĝĥĵŝŭ]+)*['’]?(?:#[1-9]\d*)?/gi :
       lang === 'tok' ? /[a-z]+(?:#[1-9]\d*)?/gi :
+      lang === 'ithkuil' ? /[\p{Script=Latin}\p{M}'’ʼ]+(?:-[\p{Script=Latin}\p{M}'’ʼ]+)*(?:#[1-9]\d*)?/gu :
       // 词内弯撇号 ’ 是口语缩约记号（s’wo、p’nå），不是喉塞音，也不拆词；词尾 ’ 仍为引号。
       // 字母范围放宽到全部 Unicode 字母，带音高符号的 tắka、ŕóŕo 不再被切成两半。
       /[\p{L}'][\p{L}\p{M}'0-9]*(?:[.’][\p{L}\p{M}'0-9]+)*(?:#[1-9]\d*)?/gu) || [];
     var result = [];
     words.forEach(function (word) {
       var indexed = word.match(/^(.+?)#([1-9]\d*)$/), raw = indexed ? indexed[1] : word;
-      var syllables = lang === 'eo' ? esperantoWord(raw) : lang === 'tok' ? tokiWord(raw) : asaxiWord(raw);
+      var syllables = lang === 'eo' ? esperantoWord(raw) : lang === 'tok' ? tokiWord(raw) :
+        lang === 'ithkuil' ? ithkuilWord(raw) : asaxiWord(raw);
       if (indexed && syllables.length) {
         var index = +indexed[2] - 1, syllable = syllables[Math.min(index, syllables.length - 1)];
         result.push(Object.assign({}, syllable, { text: word, extend: index >= syllables.length }));
@@ -3569,7 +3655,7 @@
     // 希顶语（xdi8）的 b/r/1~5 均为有效字母，仅保留不带数字的 br/AP/SP。
     var parts = text.split(lang === 'eo' || lang === 'fi' || ROMANCE_LANG.test(lang) || SOUTHEAST_ASIAN_LANG.test(lang) ? /(?<![\p{L}\p{M}0-9'’-])([bB][rR][1-5]?|AP|[sS][pP])(?![\p{L}\p{M}0-9'’-])/gu :
       lang === 'xdi8' ? /(?<!\S)(br|BR|AP|SP)(?!\S)/g :
-      /^(tok|asaxi|tlh)$/.test(lang) ? /(?<!\S)(br[1-5]?|BR[1-5]?|AP|SP)(?!\S)/g :
+      /^(tok|asaxi|tlh|ithkuil)$/.test(lang) ? /(?<!\S)(br[1-5]?|BR[1-5]?|AP|SP)(?!\S)/g :
       lang === 'de' ? /(?<![a-z0-9äöüßà-öø-ÿ\u0300-\u036f])(br[1-5]?|AP|SP)(?![a-z0-9äöüßà-öø-ÿ\u0300-\u036f])/gi :
       /^(pl|ru|uk)$/.test(lang) ? /(?<![a-z0-9ąćęłńóśźżà-öø-ÿа-яёєіїґ\u0400-\u04ff\u0300-\u036f])([bB][rR][1-5]?|AP|[sS][pP])(?![a-z0-9ąćęłńóśźżà-öø-ÿа-яёєіїґ\u0400-\u04ff\u0300-\u036f])/g :
       /^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|ko|vi)$/.test(lang) ? /(\b(?:[bB][rR][1-5]?|AP|[sS][pP])\b)/g : /(\b(?:br[1-5]?|AP|SP)\b)/gi);
@@ -3596,7 +3682,7 @@
     if (lang === 'fi') return finnish(text);
     if (ROMANCE_LANG.test(lang)) return romance(text, lang);
     if (SOUTHEAST_ASIAN_LANG.test(lang)) return southeastAsian(text, lang);
-    if (lang === 'eo' || lang === 'tok' || lang === 'asaxi' || lang === 'xdi8' || lang === 'tlh') return conlang(text, lang);
+    if (lang === 'eo' || lang === 'tok' || lang === 'asaxi' || lang === 'xdi8' || lang === 'tlh' || lang === 'ithkuil') return conlang(text, lang);
     if (lang === 'en') {
       var words = text.split(/[\s，。！？；：、]+|(?<=[a-z0-9'’])\s*[,.;:!?]+\s*(?=[a-z'’])/i).filter(Boolean);
       for (var w = 0; w < words.length; w++) {
@@ -4113,7 +4199,7 @@
     };
 
     var rawChunks = str.replace(/[　\t\n]+/g, ' ')
-      .split(lang === 'eo' || lang === 'fi' || lang === 'tlh' || ROMANCE_LANG.test(lang) || SOUTHEAST_ASIAN_LANG.test(lang) ? /[\s,.!?¡¿;:，。！？；：、()（）「」『』“”"«»…ฯ๚๛\uf8fd\uf8fe]+/ :
+      .split(lang === 'eo' || lang === 'fi' || lang === 'tlh' || lang === 'ithkuil' || ROMANCE_LANG.test(lang) || SOUTHEAST_ASIAN_LANG.test(lang) ? /[\s,.!?¡¿;:，。！？；：、()（）「」『』“”"«»…ฯ๚๛\uf8fd\uf8fe]+/ :
         /[\s,.\!\?;:，。！？；：、\(\)（）「」『』“”"…]+/)
       .filter(Boolean);
 
@@ -4331,7 +4417,7 @@
     ru: '俄罗斯语', uk: '乌克兰语', fi: '芬兰语', es: '西班牙语', pt: '葡萄牙语', it: '意大利语', fr: '法语', ro: '罗马尼亚语',
     nan: '闽南语', hak: '客家话（四县腔）', 'nan-x-teochew': '潮州话（府城音）',
     ko: '朝鲜语', vi: '越南语', fil: '菲律宾语（他加禄语）', id: '印尼语',
-    ms: '马来语', th: '泰语', eo: '世界语', tok: '道本语', asaxi: 'Asaxi', xdi8: '希顶语', tlh: '克林贡语' };
+    ms: '马来语', th: '泰语', eo: '世界语', tok: '道本语', asaxi: 'Asaxi', xdi8: '希顶语', tlh: '克林贡语', ithkuil: '伊斯奎尔语' };
 
   var LANG_SHORT_CODES = {
     'zh-x-sichuan': 'SC',

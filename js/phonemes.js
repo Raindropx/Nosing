@@ -198,7 +198,7 @@
   };
   NSG.specialPhone = function (text, lang) {
     var s = String(text === undefined ? '' : text).trim();
-    if (/^br$/i.test(s) || s === 'AP' || (!/^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ko|vi|pl|ru|uk|fi|eo|tok|asaxi|es|pt|it|fr|ro|fil|id|ms|th)$/.test(lang || '') && /^ap$/i.test(s))) return 'br';
+    if (/^br$/i.test(s) || s === 'AP' || (!/^(yue|nan|hak|nan-x-teochew|zh-x-sichuan|xdi8|tlh|ithkuil|ko|vi|pl|ru|uk|fi|eo|tok|asaxi|es|pt|it|fr|ro|fil|id|ms|th)$/.test(lang || '') && /^ap$/i.test(s))) return 'br';
     // 希顶语（xdi8）的聊天字母表把 b、r、1~5 均用作有效音素字母，因此不将 br1~br5 抢占为呼吸。
     if (/^br[1-5]$/i.test(s) && lang !== 'xdi8') return s.toLowerCase();
     if (/^SP$/i.test(s)) return 'SP';
@@ -525,6 +525,10 @@
   variant('O_off_xd', 'o_rom', { coda: 0.11, glide: true });      // /o̯/ (Xdi8 L offglide)
   variant('U_off_xd', 'U_ou', { coda: 0.12, glide: true });       // /ʊ̯/ (Xdi8 6 offglide)
   variant('I_off_xd', 'I_rom', { coda: 0.11, glide: true });      // /ɪ̯/ (Xdi8 V offglide)
+
+  // Ithkuil ļ /ɬ/, voiceless lateral fricative.
+  P.lh_ith = F(3300, 2000, 0.19, false);
+  Object.assign(P.lh_ith, { dur: 105, pl: 'alv' });
 
   /* Klingon (tlh): 5 vowels (/ɑ ɛ ɪ o u/), retroflex /ɖ/, uvular /qʰ q͡χ χ/,
      voiced velar /ɣ/, alveolar lateral affricate /t͡ɬ/, and trilled /r/;
