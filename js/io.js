@@ -4795,9 +4795,15 @@
       if (track.type === 'vocal') track.vocalEngine = NSG.normalizeVocalEngine(track.vocalEngine);
       if (!Array.isArray(track.notes)) return;
       track.notes.forEach(function (note) {
-        if (!note || note.effortPoints === undefined) return;
-        var points = NSG.TUNING.effortPoints(note.effortPoints);
-        if (points.length) note.effortPoints = points; else delete note.effortPoints;
+        if (!note) return;
+        if (note.effortPoints !== undefined) {
+          var points = NSG.TUNING.effortPoints(note.effortPoints);
+          if (points.length) note.effortPoints = points; else delete note.effortPoints;
+        }
+        if (note.velPoints !== undefined) {
+          var vPoints = NSG.TUNING.velPoints(note.velPoints);
+          if (vPoints.length) note.velPoints = vPoints; else delete note.velPoints;
+        }
       });
     });
     return j;
@@ -5187,9 +5193,9 @@
     if (!res.project) {
       (res.importTracks || []).forEach(function (tr) {
         if (res.format === 'DSC' && tr.vocalRowCount === 0) return;
-        tr.notes.forEach(function (n) { n.vel = 96; });
+        tr.notes.forEach(function (n) { n.vel = 96; delete n.velPoints; });
       });
-      (res.notes || []).forEach(function (n) { n.vel = 96; });
+      (res.notes || []).forEach(function (n) { n.vel = 96; delete n.velPoints; });
     }
     /* 兜底：万一某种导出器的字节还是被判错，按整份文档的歌词特征反查一次 */
     if (res.project) {

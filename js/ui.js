@@ -2830,7 +2830,8 @@
       }
       return;
     }
-    var values = { insLyric: n.lyric || 'a', insPitch: n.pitch, insDur: n.dur, insVel: n.vel || 96,
+    var values = { insLyric: n.lyric || 'a', insPitch: n.pitch, insDur: n.dur,
+      insVel: NSG.TUNING.noteVel ? Math.round(NSG.TUNING.noteVel(n, 0.5)) : (n.vel || 96),
       insConsonantSpeed: n.consonantSpeed != null ? NSG.TUNING.consonantSpeed(n.consonantSpeed) :
         n.consonantLength != null ? NSG.TUNING.speedFromLength(n.consonantLength) : 100 };
     var v = NSG.TUNING.vibrato(n.vibrato);
@@ -3011,6 +3012,7 @@
         this.value = value;
         roll.selected().forEach(function (n) {
           n[f[0]] = value;
+          if (f[0] === 'vel') delete n.velPoints;
           if (f[0] === 'consonantSpeed') delete n.consonantLength;   // 新参数取代旧的辅音长度
         }); roll._emit();
       });
@@ -3497,6 +3499,7 @@
       if (n.vibrato) o.vibrato = NSG.TUNING.vibrato(n.vibrato);
       if (Number.isFinite(n.gain)) o.gain = NSG.TUNING.clamp(n.gain, 0, 16);
       if (n.effortPoints) o.effortPoints = NSG.TUNING.effortPoints(n.effortPoints);
+      if (n.velPoints) o.velPoints = NSG.TUNING.velPoints(n.velPoints);
       if (n.gainPoints) o.gainPoints = NSG.TUNING.gainPoints(n.gainPoints);
       if (n.dscSource) o.dscSource = Object.assign({}, n.dscSource);
       if (Array.isArray(n.noteEq) && (n.noteEq.length === 48 || n.noteEq.length === 64) && n.noteEq.every(Number.isFinite)) o.noteEq = n.noteEq.slice();
@@ -6251,7 +6254,7 @@
           { label: t('ctx.laneResetPitd', { scope: scopeShort }, '重置' + (nSel ? '所选' : '全部') + ' PITD 为 0 音分'), disabled: !(roll.pit && roll.pit.length), onClick: function () { roll.resetLaneCurve('pitd', !nSel); } },
           { label: t('ctx.laneResetEffort', { scope: scopeShort }, '重置' + scopeShort + '轻重为 100'), disabled: !targetVel.length, onClick: function () { roll.resetLaneCurve('effort', !nSel); } },
           { label: t('ctx.laneResetDyn', { scope: scopeShort }, '重置' + (nSel ? '所选' : '全部') + ' DYN 为 100%'), disabled: !targetVel.length, onClick: function () { roll.resetLaneCurve('dyn', !nSel); } },
-          { label: t('ctx.laneResetVel', { scope: scopeShort }, '重置' + (nSel ? '所选' : '全部') + '音符 VEL 力度为 96'), disabled: !targetVel.length, onClick: function () { targetVel.forEach(function (n) { n.vel = 96; }); roll._emit(); syncInspector(); renderAndAnalyze(60); } },
+          { label: t('ctx.laneResetVel', { scope: scopeShort }, '重置' + (nSel ? '所选' : '全部') + '音符 VEL 力度为 96'), disabled: !targetVel.length, onClick: function () { roll.resetLaneCurve('vel', !nSel); syncInspector(); renderAndAnalyze(60); } },
           { label: t('ctx.laneResetCons', { scope: scopeShort }, '重置' + (nSel ? '所选' : '全部') + '音符辅音速度为 100%'), disabled: !targetVel.length, onClick: function () { targetVel.forEach(function (n) { delete n.consonantSpeed; delete n.consonantLength; }); roll._emit(); syncInspector(); renderAndAnalyze(60); } }
         ])
       };

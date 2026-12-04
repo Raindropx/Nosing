@@ -8,10 +8,11 @@
   function value(x, fallback) { return Number.isFinite(+x) && x !== null && x !== undefined ? +x : fallback; }
   // Imported mix automation is independent of VEL (which also changes voice colour).
   // Positions are fractions of a note, so moving/resizing notes preserves the envelope.
-  function envelopePoints(input, maxValue) {
+  function envelopePoints(input, maxValue, minValue) {
+    var lo = minValue === undefined ? 0 : minValue;
     var sorted = (Array.isArray(input) ? input : []).filter(function (p) {
       return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
-    }).map(function (p) { return [clamp(p[0], 0, 1), clamp(p[1], 0, maxValue)]; })
+    }).map(function (p) { return [clamp(p[0], 0, 1), clamp(p[1], lo, maxValue)]; })
       .sort(function (a, b) { return a[0] - b[0]; });
     var out = [];
     sorted.forEach(function (p) {
@@ -22,11 +23,17 @@
   }
   function gainPoints(input) { return envelopePoints(input, 16); }
   function effortPoints(input) { return envelopePoints(input, 2); }
+  function velPoints(input) { return envelopePoints(input, 127, 1); }
   function noteGain(note, u) {
     return clamp(value(note.gain, 1), 0, 16) * envelopeAt(note.gainPoints, u);
   }
-  function envelopeAt(pts, u) {
-    if (!pts || !pts.length) return 1;
+  function noteVel(note, u) {
+    var base = clamp(value(note && note.vel, 96), 1, 127);
+    if (!note || !Array.isArray(note.velPoints) || !note.velPoints.length) return base;
+    return clamp(envelopeAt(note.velPoints, u, base), 1, 127);
+  }
+  function envelopeAt(pts, u, fallback) {
+    if (!pts || !pts.length) return fallback === undefined ? 1 : fallback;
     if (u <= pts[0][0]) return pts[0][1];
     var last = pts.length - 1;
     if (u >= pts[last][0]) return pts[last][1];
@@ -35,19 +42,21 @@
     var a = pts[lo], b = pts[hi];
     return a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0]);
   }
-  // Edit the audible DYN envelope while preserving imported gain outside the stroke.
+  // Edit the audible DYN/effort/VEL envelope while preserving values outside the stroke.
   // Both coordinates and feather are fractions of the note; a zero-gain note can be raised again.
-  function replaceEnvelopeSpan(old, from, to, points, feather, maxValue, base) {
+  function replaceEnvelopeSpan(old, from, to, points, feather, maxValue, base, minValue, defaultValue) {
+    var minVal = minValue === undefined ? 0 : minValue;
+    var defVal = defaultValue === undefined ? 1 : defaultValue;
     from = clamp(from, 0, 1); to = clamp(to, from, 1);
     feather = Math.max(0.00001, value(feather, 0.005));
     var left = Math.max(0, from - feather), right = Math.min(1, to + feather);
-    function at(u) { return base * envelopeAt(old, u); }
+    function at(u) { return base * envelopeAt(old, u, defVal); }
     var next = old.filter(function (p) { return p[0] < left || p[0] > right; }).map(function (p) { return [p[0], p[1] * base]; });
     if (left > 0) next.push([0, at(0)]);
     if (right < 1) next.push([1, at(1)]);
     if (from > 0) next.push([left, at(left)]);
     if (to < 1) next.push([right, at(right)]);
-    points.forEach(function (p) { next.push([clamp(p[0], from, to), clamp(p[1], 0, maxValue)]); });
+    points.forEach(function (p) { next.push([clamp(p[0], from, to), clamp(p[1], minVal, maxValue)]); });
     next.sort(function (a, b) { return a[0] - b[0]; });
     var dedup = [];
     next.forEach(function (p) {
@@ -58,6 +67,11 @@
   }
   function replaceNoteEffortSpan(note, from, to, points, feather) {
     note.effortPoints = replaceEnvelopeSpan(effortPoints(note.effortPoints), from, to, points, feather, 2, 1);
+  }
+  function replaceNoteVelSpan(note, from, to, points, feather) {
+    var base = clamp(value(note.vel, 96), 1, 127);
+    note.velPoints = replaceEnvelopeSpan(velPoints(note.velPoints), from, to, points, feather, 127, 1, 1, base);
+    note.vel = Math.round(noteVel(note, 0.5));
   }
   function replaceNoteGainSpan(note, from, to, points, feather) {
     var base = clamp(value(note.gain, 1), 0, 16);
@@ -75,6 +89,28 @@
   function fitNoteEffort(note) {
     note.effortPoints = fitPitSpan(effortPoints(note.effortPoints), 0.001);
     if (note.effortPoints.every(function (p) { return Math.abs(p[1] - 1) < 1e-9; })) delete note.effortPoints;
+  }
+  function fitNoteVel(note) {
+    if (!note.velPoints) {
+      note.vel = Math.round(clamp(value(note.vel, 96), 1, 127));
+      return;
+    }
+    var cleaned = fitPitSpan(velPoints(note.velPoints), 0.35).map(function (p) {
+      return [Math.round(p[0] * 10000) / 10000, Math.round(clamp(p[1], 1, 127) * 10) / 10];
+    });
+    if (!cleaned.length) {
+      delete note.velPoints;
+      note.vel = Math.round(clamp(value(note.vel, 96), 1, 127));
+      return;
+    }
+    var first = cleaned[0][1];
+    if (cleaned.every(function (p) { return Math.abs(p[1] - first) < 0.35; })) {
+      note.vel = Math.round(clamp(first, 1, 127));
+      delete note.velPoints;
+    } else {
+      note.velPoints = cleaned;
+      note.vel = Math.round(clamp(noteVel(note, 0.5), 1, 127));
+    }
   }
   function consonantLength(x) { return clamp(value(x, 100), 25, 200); }
   /* 辅音速度（与 UTAU 的 Velocity 同义）：0–200，默认 100，越大辅音越短。
@@ -1434,17 +1470,25 @@
     };
   }
 
-  function consonantOnset(n, lang, phonemizer) {
+  function firstPhoneOf(n, lang, phonemizer) {
     var phones = n.phones && n.phones.length ? n.phones : null;
     if (!phones && NSG.g2p) {
       var explicitLang = n.noteLang || (n.langSource === 'note' ? n.lang : '');
       var syl = NSG.g2p(n.lyric || '', explicitLang || phonemizer || n.lang || lang || 'zh');
       phones = syl.length ? syl[0].phones : null;
     }
-    return !!(phones && phones.length && NSG.phoneOf(phones[0]).t !== 'V');
+    return phones && phones.length && NSG.phoneOf ? NSG.phoneOf(phones[0]) : null;
+  }
+  function consonantOnset(n, lang, phonemizer) {
+    var ph = firstPhoneOf(n, lang, phonemizer);
+    return !!(ph && ph.t !== 'V');
+  }
+  function voicelessOnset(n, lang, phonemizer) {
+    var ph = firstPhoneOf(n, lang, phonemizer);
+    return !!(ph && (ph.t === 'S' || ph.t === 'A' || (ph.t === 'F' && !ph.v)));
   }
 
-  function prepareBalanceState(notes, score, style, targets, hd, vocalEngine) {
+  function prepareBalanceState(notes, score, style, targets, hd, vocalEngine, options) {
     var allVoiced = notes.filter(hasPitch);
     if (!allVoiced.length) return null;
     var workNotes = notes, workScore = score, workTargets = targets, origMap = null, forceWholeTrack;
@@ -1499,22 +1543,44 @@
     // Their nasal-tract output must participate in both the reference and headroom.
     var voiced = workNotes.filter(hasPitch);
     var contour = voiced.map(function (n) { return workTargets && !workTargets.has(n) ? 1 : n.vel / style.vel; });
-    // Pass 0 uses fast 16 kHz neutral probe to equalize vowel/pitch loudness;
-    // Pass 1 renders at the target quality (48 kHz HD if enabled) to lock in nonlinear saturation & contour.
-    var passes = hd === true
-      ? [{ hd: false, contour: false, damp: 0.9 }, { hd: true, contour: true, damp: 0.9 }]
-      : [{ hd: false, contour: false, damp: 0.9 }, { hd: false, contour: true, damp: 0.85 }];
+    var isHd = hd === true;
+    var anchorVel = clamp(style.vel || 96, 48, 118);
+    // When retuning a partial selection, anchor to untouched neighbours' median VEL so the selection blends seamlessly.
+    if (workTargets) {
+      var untouched = voiced.filter(function (n) { return !workTargets.has(n); })
+        .map(function (n) { return noteVel(n, 0.5); }).sort(function (a, b) { return a - b; });
+      if (untouched.length >= 2) anchorVel = clamp(untouched[Math.floor((untouched.length - 1) / 2)], 48, 118);
+    }
+    // Both passes run in the target quality mode with disableDryDyn so Pass 0 measures
+    // pure vowel/register acoustics (never fighting automatic dryDyn) and Pass 1 uses
+    // the measured per-note secant slope to converge without nonlinear Rd/tilt overshoot.
+    var passes = [
+      { hd: isHd, contour: true, damp: 0.80, neutral: true, disableDryDyn: true },
+      { hd: isHd, contour: true, damp: 0.80, neutral: false, disableDryDyn: true }
+    ];
     return {
       workNotes: workNotes, workScore: workScore, workTargets: workTargets, origMap: origMap,
       targets: targets, tm: NSG.TEMPO.map(workScore), voiced: voiced, contour: contour,
-      forceWholeTrack: forceWholeTrack, passes: passes, vocalEngine: vocalEngine
+      forceWholeTrack: forceWholeTrack, passes: passes, vocalEngine: vocalEngine,
+      hd: isHd, style: style, anchorVel: anchorVel,
+      expression: options && options.expression !== undefined ? clamp(value(options.expression, 1), 0, 1.5) : 1,
+      probeVels: null, prevLevels: null, balancedVels: null
     };
   }
 
   function buildBalanceProbe(state, passIndex) {
-    var notes = passIndex === 0
-      ? state.workNotes.map(function (n) { return Object.assign({}, n, { vel: 96 }); })
-      : state.workNotes.map(function (n) { return Object.assign({}, n); });
+    var pass = state.passes[passIndex];
+    var notes = pass && pass.neutral
+      ? state.workNotes.map(function (n) {
+          var c = Object.assign({}, n, { vel: 96 });
+          delete c.velPoints;
+          return c;
+        })
+      : state.workNotes.map(function (n) {
+          var c = Object.assign({}, n);
+          if (!state.workTargets || state.workTargets.has(n)) delete c.velPoints;
+          return c;
+        });
     return Object.assign({}, state.workScore, { tracks: [{ type: 'vocal', notes: notes, vocalEngine: state.vocalEngine }] });
   }
 
@@ -1522,76 +1588,206 @@
     var pass = state.passes[passIndex];
     var tm = state.tm, voiced = state.voiced, score = state.workScore;
     var targets = state.workTargets, contour = state.contour;
-    var block = Math.round(audio.sr * 0.02);
-    var bleed = Math.round(audio.sr * 0.03);
+    var winLen = Math.max(32, Math.round(audio.sr * 0.020));
+    var hop = Math.max(16, Math.round(audio.sr * 0.010));
+    var bleedMax = Math.round(audio.sr * 0.025);
+    var tailTrim = Math.round(audio.sr * 0.010);
     var records = voiced.map(function (n, index) {
       var startSec = tm.secOf(n.start);
       var endSec = tm.secOf(n.start + n.dur);
       var noteDur = Math.max(0.001, endSec - startSec);
       var begin = Math.max(0, Math.round(startSec * audio.sr));
       var end = Math.min(audio.pcm.length, Math.round(endSec * audio.sr));
-      var prev = voiced[index - 1];
-      var follows = prev && Math.abs(tm.secOf(prev.start + prev.dur) - startSec) < 0.015;
-      var from = follows && consonantOnset(n, score.lang, score.phonemizer) && end - begin > bleed * 4 ? begin + bleed : begin;
+      var next = voiced[index + 1];
+      var hasNextAdj = next && Math.abs(tm.secOf(next.start) - endSec) < 0.015;
+      var hasCons = consonantOnset(n, score.lang, score.phonemizer);
+      var from = hasCons ? Math.min(end, begin + Math.min(bleedMax, Math.floor((end - begin) * 0.25))) : begin;
+      var to = hasNextAdj && (end - from) > winLen * 2 ? Math.max(from + winLen, end - tailTrim) : end;
       var sum = 0, windows = [];
-      for (var i = from; i < end; i += block) {
-        var stop = Math.min(end, i + block), sq = 0;
+      for (var i = from; i < to; i += hop) {
+        var stop = Math.min(to, i + winLen), sq = 0;
+        if (stop - i < Math.min(winLen >> 1, to - from)) break;
         for (var j = i; j < stop; j++) sq += audio.pcm[j] * audio.pcm[j];
-        sum += sq; windows.push(Math.sqrt(sq / Math.max(1, stop - i)));
+        windows.push(Math.sqrt(sq / Math.max(1, stop - i)));
       }
+      for (var s = from; s < to; s++) sum += audio.pcm[s] * audio.pcm[s];
+      var rms = Math.sqrt(sum / Math.max(1, to - from));
       windows.sort(function (a, b) { return a - b; });
-      var rms = Math.sqrt(sum / Math.max(1, end - from));
-      // Sustained level plus a short-window guard catches conspicuous consonants.
-      var body = windows.length ? windows[Math.floor((windows.length - 1) * 0.7)] : 0;
-      var peak = windows.length ? windows[windows.length - 1] : 0;
-      return { note: n, dur: noteDur, level: Math.max(rms, body, peak * 0.65) };
+      // 75th percentile of short-window RMS tracks the sustained vowel body while ignoring
+      // initial stop-closure silence and brief sibilant/burst transients.
+      var body = windows.length >= 3 ? windows[Math.floor((windows.length - 1) * 0.75)]
+        : (windows.length ? windows[windows.length - 1] : 0);
+      return { note: n, dur: noteDur, level: Math.max(body, rms * 0.9) };
     });
     var levels = records.map(function (r) { return r.level; }).filter(function (v) { return v > 1e-9; })
       .sort(function (a, b) { return a - b; });
     if (!levels.length) return false;
     var reference = levels[Math.floor((levels.length - 1) / 2)];
-    var maxRequested = 0, reqValues = [];
+    // Acoustic dB per VEL dB: Studio Mode (HD) couples VEL into Rd and sourceTilt (~2.15 dB/dB);
+    // Standard Mode couples VEL into sourceTilt (~1.55 dB/dB).
+    var isLegacy = NSG.normalizeVocalEngine && NSG.normalizeVocalEngine(state.vocalEngine) === 'dsp-0';
+    var initSlope = isLegacy ? 1.15 : (pass.hd ? 2.15 : 1.55);
+    var anchor = state.anchorVel || 96;
+    var velFloor = Math.max(44, Math.round(anchor * 0.54));
+    var velCeil = Math.min(122, Math.round(anchor * 1.28));
+    var reqValues = [], maxRequested = 0;
     records.forEach(function (r, index) {
       var n = r.note;
       if ((targets && !targets.has(n)) || r.level < 1e-9) return;
       var target = reference * (pass.contour ? contour[index] : 1);
-      var maxBoost = r.dur < 0.10 ? 5.5 : r.dur < 0.16 ? 7.5 : 12;
-      var correction = clamp(20 * Math.log10(target / r.level) * pass.damp, -18, maxBoost);
-      r.requested = n.vel * Math.pow(10, correction / 20);
+      var errDb = 20 * Math.log10(target / r.level);
+      var maxAudBoost = r.dur < 0.10 ? 3.5 : r.dur < 0.16 ? 4.8 : 6.5;
+      var clampedErr = clamp(errDb, -10, maxAudBoost);
+      if (pass.neutral) {
+        var stepVelDb0 = (clampedErr / initSlope) * pass.damp;
+        r.requested = anchor * Math.pow(10, clamp(stepVelDb0, -6.5, 3.8) / 20);
+      } else {
+        var prevVel = (state.probeVels && state.probeVels[index]) || n.vel || anchor;
+        var prevLvl = state.prevLevels && state.prevLevels[index];
+        var localSlope = initSlope;
+        if (prevLvl > 1e-9 && Math.abs(prevVel - 96) >= 3) {
+          var dVelDb = 20 * Math.log10(prevVel / 96);
+          var dAudDb = 20 * Math.log10(r.level / prevLvl);
+          var ratio = dAudDb / dVelDb;
+          if (Number.isFinite(ratio) && ratio > 0.65) localSlope = clamp(ratio, 0.9, 3.2);
+        }
+        var stepVelDb1 = (clampedErr / localSlope) * pass.damp;
+        r.requested = prevVel * Math.pow(10, clamp(stepVelDb1, -4.5, 3.2) / 20);
+      }
       maxRequested = Math.max(maxRequested, r.requested);
-      if (r.dur >= 0.16) reqValues.push(r.requested);
+      if (r.dur >= 0.14) reqValues.push(r.requested);
     });
     var wholeTrack = state.forceWholeTrack !== undefined ? state.forceWholeTrack : records.every(function (r) { return !targets || targets.has(r.note); });
-    // Prevent a single ultra-short quiet syllable from dragging the entire track's VEL (and Studio Mode Rd colour) down.
+    // Keep the track's upper body within ceiling without dragging the whole singer down.
     var trimRef = maxRequested;
     if (reqValues.length >= 4) {
       reqValues.sort(function (a, b) { return a - b; });
-      trimRef = reqValues[Math.floor((reqValues.length - 1) * 0.9)];
+      trimRef = reqValues[Math.floor((reqValues.length - 1) * 0.92)];
     } else if (reqValues.length > 0) {
       trimRef = Math.max.apply(null, reqValues);
     }
-    var trim = wholeTrack && trimRef > 127 ? clamp(127 / trimRef, 0.72, 1) : 1;
-    records.forEach(function (r) {
-      if (r.requested === undefined) return;
-      r.note.vel = Math.round(clamp(r.requested * trim, 8, 127));
+    var trim = wholeTrack && trimRef > velCeil ? clamp(velCeil / trimRef, 0.80, 1) : 1;
+    var nextVels = new Array(records.length);
+    records.forEach(function (r, index) {
+      if (r.requested === undefined) {
+        nextVels[index] = noteVel(r.note, 0.5);
+        return;
+      }
+      var v = clamp(r.requested * trim, velFloor, velCeil);
+      nextVels[index] = v;
+      r.note.vel = Math.round(v);
     });
+    if (pass.neutral) {
+      state.prevLevels = records.map(function (r) { return r.level; });
+      state.probeVels = nextVels;
+    }
+    state.balancedVels = nextVels;
     return true;
   }
 
+  function buildSmoothVelCurves(notes, tm, score, style, targets, expression, balancedVels) {
+    var voiced = notes.filter(hasPitch);
+    if (!voiced.length) return;
+    var lang = (score && score.lang) || 'zh';
+    var phonemizer = score && score.phonemizer;
+    var vals = voiced.map(function (n, i) {
+      if (balancedVels && Number.isFinite(balancedVels[i])) return clamp(balancedVels[i], 1, 127);
+      return clamp(value(n.vel, 96), 1, 127);
+    });
+    // Gently moderate abrupt target jumps inside a single slur chain so held vowels stay unified.
+    for (var s0 = 0; s0 < voiced.length;) {
+      var s1 = s0;
+      while (s1 + 1 < voiced.length && connected(voiced[s1], voiced[s1 + 1])) s1++;
+      if (s1 > s0) {
+        var sum = 0;
+        for (var sk = s0; sk <= s1; sk++) sum += vals[sk];
+        var avg = sum / (s1 - s0 + 1);
+        for (var sk2 = s0; sk2 <= s1; sk2++) {
+          if (!targets || targets.has(voiced[sk2])) vals[sk2] = vals[sk2] * 0.78 + avg * 0.22;
+        }
+      }
+      s0 = s1 + 1;
+    }
+    var exprAmt = clamp(value(expression, 1), 0, 1.5);
+    var styleSpread = ((style && style.accent ? style.accent : 6) / 8) * exprAmt;
+    var vlFlags = voiced.map(function (n) { return voicelessOnset(n, lang, phonemizer); });
+    voiced.forEach(function (n, i) {
+      if (targets && !targets.has(n)) return;
+      var prev = voiced[i - 1], next = voiced[i + 1];
+      var startSec = tm.secOf(n.start), endSec = tm.secOf(n.start + n.dur);
+      var dur = Math.max(0.01, endSec - startSec);
+      var gapPrev = prev ? startSec - tm.secOf(prev.start + prev.dur) : Infinity;
+      var gapNext = next ? tm.secOf(next.start) - endSec : Infinity;
+      var slurPrev = !!(prev && connected(prev, n));
+      var slurNext = !!(next && connected(n, next));
+      var adjPrev = !!(prev && gapPrev < 0.05);
+      var adjNext = !!(next && gapNext < 0.05);
+      var phraseStart = !prev || gapPrev >= 0.08;
+      var phraseEnd = !next || gapNext >= 0.08;
+      var vBody = vals[i];
+      var prevTarget = prev && targets && !targets.has(prev);
+      var nextTarget = next && targets && !targets.has(next);
+      var prevVal = prev ? (prevTarget ? noteVel(prev, 1) : vals[i - 1]) : vBody;
+      var nextVal = next ? (nextTarget ? noteVel(next, 0) : vals[i + 1]) : vBody;
+      var vStart = vBody;
+      if (slurPrev) {
+        vStart = prevTarget ? prevVal : 0.5 * (prevVal + vBody);
+      } else if (adjPrev && !vlFlags[i]) {
+        vStart = 0.35 * prevVal + 0.65 * vBody;
+      } else if (phraseStart && dur >= 0.18 && styleSpread > 0) {
+        vStart = vBody - clamp(4.5 * styleSpread, 0, 8);
+      }
+      var vEnd = vBody;
+      if (slurNext) {
+        vEnd = nextTarget ? nextVal : 0.5 * (vBody + nextVal);
+      } else if (adjNext && !vlFlags[i + 1]) {
+        vEnd = 0.65 * vBody + 0.35 * nextVal;
+      } else if (phraseEnd && dur >= 0.24 && styleSpread > 0) {
+        vEnd = vBody - clamp(7.5 * styleSpread * Math.min(1, dur / 0.6), 0, 13);
+      }
+      vStart = clamp(vStart, 1, 127);
+      vBody = clamp(vBody, 1, 127);
+      vEnd = clamp(vEnd, 1, 127);
+      var pts;
+      if (dur < 0.14) {
+        pts = [[0, vStart], [0.5, vBody], [1, vEnd]];
+      } else {
+        var u1 = clamp(Math.min(0.10, dur * 0.28) / dur, 0.08, 0.35);
+        var u2 = phraseEnd
+          ? clamp(1 - Math.min(0.26, dur * 0.36) / dur, u1 + 0.12, 0.85)
+          : clamp(1 - Math.min(0.08, dur * 0.24) / dur, u1 + 0.12, 0.90);
+        var vSustain = (!slurPrev && dur >= 0.45 && styleSpread > 0)
+          ? clamp(vBody + 1.5 * styleSpread * Math.min(1, dur / 1.0), 1, 127)
+          : vBody;
+        pts = [[0, vStart], [u1, vBody], [u2, vSustain], [1, vEnd]];
+      }
+      n.velPoints = pts;
+      fitNoteVel(n);
+    });
+  }
+
   function commitBalanceState(state) {
-    if (!state || !state.origMap) return;
+    if (!state) return;
+    buildSmoothVelCurves(state.workNotes, state.tm, state.workScore, state.style,
+      state.workTargets, state.expression, state.balancedVels);
+    if (!state.origMap) return;
     state.workNotes.forEach(function (cn) {
       var orig = state.origMap.get(cn);
-      if (!state.targets || state.targets.has(orig)) orig.vel = cn.vel;
+      if (!state.targets || state.targets.has(orig)) {
+        orig.vel = cn.vel;
+        if (cn.velPoints) orig.velPoints = cn.velPoints.map(function (p) { return [p[0], p[1]]; });
+        else delete orig.velPoints;
+      }
     });
   }
 
   function balanceVelocity(notes, score, timbre, style, targets, options, track) {
-    var state = prepareBalanceState(notes, score, style, targets, options.hd, track && track.vocalEngine);
+    var state = prepareBalanceState(notes, score, style, targets, options.hd, track && track.vocalEngine, options);
     if (!state) return;
     for (var pass = 0; pass < state.passes.length; pass++) {
       var probe = buildBalanceProbe(state, pass);
       var audio = NSG.DSP.render(probe, timbre, { rawSource: !!options.rawSource, hd: state.passes[pass].hd === true,
+        disableDryDyn: state.passes[pass].disableDryDyn === true,
         modeBFricWaveguide: options.modeBFricWaveguide, modeBHighPolish: options.modeBHighPolish });
       if (!applyBalancePass(state, pass, audio)) break;
     }
@@ -2143,11 +2339,13 @@
         fitNoteEffort(n);
       }
       if (vel) {
-        var accent = ctx.beatAccent;
-        var archVel = style.accent ? (ctx.pitchRel - 0.45) * 0.65 + (crest ? 0.35 : 0) : 0;
-        var shortTrim = style.accent && duration < 0.16 && !crest && accent < 0 ? -0.35 : 0;
-        n.vel = Math.round(clamp(style.vel + style.accent * 0.35 *
-          (accent + archVel + shortTrim + (phraseStart ? 0.3 : 0) - (phraseEnd ? 0.75 : 0)), 1, 127));
+        delete n.velPoints;
+        var accent = ctx.isSlurCont ? 0 : ctx.beatAccent * 0.55;
+        var archVel = style.accent ? (ctx.pitchRel - 0.45) * 0.65 + (crest && !ctx.isSlurCont ? 0.30 : 0) : 0;
+        var shortTrim = style.accent && !ctx.isSlurCont && duration < 0.16 && !crest && ctx.beatAccent < 0 ? -0.25 : 0;
+        var phraseShape = (phraseStart && !ctx.isSlurCont ? 0.15 : 0) - (phraseEnd ? 0.55 : 0);
+        n.vel = Math.round(clamp(style.vel + style.accent * 0.28 * expression *
+          (accent + archVel + shortTrim + phraseShape), 1, 127));
       }
       count++;
     });
@@ -2156,18 +2354,23 @@
       if (trackPit.length) track.pit = trackPit;
       else delete track.pit;
     }
-    if (vel && count && !options.skipVelocityBalance && NSG.DSP && NSG.DSP.render) {
+    if (vel && count && !options.skipVelocityBalance) {
       var tuneScore = (options.lang || options.phonemizer !== undefined)
         ? Object.assign({}, score, { lang: options.lang || score.lang,
             phonemizer: options.phonemizer !== undefined ? options.phonemizer : score.phonemizer })
         : score;
-      balanceVelocity(sorted, tuneScore, options.timbre || NSG.defaultTimbre(), style, targets,
-        options, track);
+      if (NSG.DSP && NSG.DSP.render) {
+        balanceVelocity(sorted, tuneScore, options.timbre || NSG.defaultTimbre(), style, targets,
+          options, track);
+      } else {
+        buildSmoothVelCurves(sorted, tm, tuneScore, style, targets, expression, null);
+      }
     }
     return count;
   }
   NSG.TUNING = { pitchShapes: pitchShapes, pitchShape: pitchShape, clamp: clamp, points: points, interp: interp, vibrato: vibrato, consonantLength: consonantLength,
     effortPoints: effortPoints, envelopeAt: envelopeAt, replaceNoteEffortSpan: replaceNoteEffortSpan, fitNoteEffort: fitNoteEffort,
+    velPoints: velPoints, noteVel: noteVel, replaceNoteVelSpan: replaceNoteVelSpan, fitNoteVel: fitNoteVel,
     gainPoints: gainPoints, noteGain: noteGain, replaceNoteGainSpan: replaceNoteGainSpan, fitNoteGain: fitNoteGain,
     consonantSpeed: consonantSpeed, speedFromLength: speedFromLength, consonantScale: consonantScale,
     autoStyles: autoStyles, autoTune: autoTune, fitPitch: fitPitch, simplifyPitch: simplifyPitch,

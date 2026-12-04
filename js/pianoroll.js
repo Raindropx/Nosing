@@ -1017,7 +1017,7 @@
     c.fillStyle = velBg; c.fillRect(0, vy, w, this.velLane);
     c.strokeStyle = T.velTop; c.beginPath(); c.moveTo(0, vy + 0.5); c.lineTo(w, vy + 0.5); c.stroke();
     c.fillStyle = T.velHi; c.fillRect(0, vy + 1, w, 1);
-    var curveLane = this.laneParam === 'pitd' || this.laneParam === 'dyn' || this.laneParam === 'effort';
+    var curveLane = this.laneParam === 'vel' || this.laneParam === 'pitd' || this.laneParam === 'dyn' || this.laneParam === 'effort';
     if (curveLane) this._drawParamCurve(T);
     if (!curveLane && cons) {
       // 默认 100 的参考线：线上更快更短，线下更慢更长。
@@ -1187,7 +1187,7 @@
       if (firstSel) {
         var fv = firstSel.vibrato;
         key += '|' + (firstSel.lyric || '') + '|' + (firstSel.noteLang || '') + '|' + firstSel.pitch + '|' + firstSel.dur + '|' +
-          firstSel.vel + '|' + firstSel.consonantSpeed + '|' + firstSel.consonantLength + '|' +
+          firstSel.vel + '|' + (firstSel.velPoints ? firstSel.velPoints.length : 0) + '|' + firstSel.consonantSpeed + '|' + firstSel.consonantLength + '|' +
           (fv ? fv.enabled + ',' + fv.length + ',' + fv.depth + ',' + fv.rate + ',' + fv.phase + ',' + fv.fadeIn + ',' + fv.fadeOut : '') + '|' +
           (firstSel.pitchPoints ? firstSel.pitchPoints.length : 0);
       }
@@ -1410,7 +1410,7 @@
     // pronunciation, but their current values must reach the displayed model.
     var byId = Object.create(null);
     this.notes.forEach(function (n) { byId[n.id] = n; });
-    var fields = ['pitch', 'pitchJoin', 'pitchPoints', 'pb', 'vib', 'vibrato', 'vel', 'gain', 'gainPoints', 'effortPoints'];
+    var fields = ['pitch', 'pitchJoin', 'pitchPoints', 'pb', 'vib', 'vibrato', 'vel', 'velPoints', 'gain', 'gainPoints', 'effortPoints'];
     this._cachedPhoneNotes.forEach(function (resolved) {
       var source = byId[resolved.id];
       if (!source) return;
@@ -1607,22 +1607,25 @@
   PianoRoll.prototype._laneValue = function (y, key) {
     var top = this.h - this.velLane + 24, bottom = this.h - 8;
     var u = NSG.TUNING.clamp((bottom - y) / Math.max(1, bottom - top), 0, 1);
-    var val = key === 'pitd' ? (u * 2 - 1) * this.pitdRange : u * 200;
-    var neutral = key === 'pitd' ? 0 : 100;
-    return Math.abs(val - neutral) <= (key === 'pitd' ? this.pitdRange * 0.02 : 2) ? neutral : Math.round(val);
+    var val = key === 'pitd' ? (u * 2 - 1) * this.pitdRange : key === 'vel' ? 1 + u * 126 : u * 200;
+    var neutral = key === 'pitd' ? 0 : key === 'vel' ? 96 : 100;
+    var snap = key === 'pitd' ? this.pitdRange * 0.02 : 2;
+    return Math.abs(val - neutral) <= snap ? neutral : Math.round(val);
   };
   PianoRoll.prototype._laneY = function (val, key) {
     var top = this.h - this.velLane + 24, bottom = this.h - 8;
-    var u = key === 'pitd' ? (val / this.pitdRange + 1) / 2 : val / 200;
+    var u = key === 'pitd' ? (val / this.pitdRange + 1) / 2 : key === 'vel' ? (val - 1) / 126 : val / 200;
     return bottom - NSG.TUNING.clamp(u, 0, 1) * (bottom - top);
   };
   PianoRoll.prototype._drawParamCurve = function (pal) {
     var c = this.ctx, self = this, key = this.laneParam, top = this.h - this.velLane;
-    var low = key === 'pitd' ? -this.pitdRange : 0, high = key === 'pitd' ? this.pitdRange : 200;
-    var neutral = key === 'pitd' ? 0 : 100;
+    var low = key === 'pitd' ? -this.pitdRange : key === 'vel' ? 1 : 0;
+    var high = key === 'pitd' ? this.pitdRange : key === 'vel' ? 127 : 200;
+    var neutral = key === 'pitd' ? 0 : key === 'vel' ? 96 : 100;
     c.save(); c.beginPath(); c.rect(this.kbW, top + 1, this.w - this.kbW, this.velLane - 1); c.clip();
     c.font = '10px Tahoma, sans-serif'; c.fillStyle = pal.btnTextOff;
     c.fillText(key === 'pitd' ? tr('roll.canvas.pitdHint', 'PITD · 相对音高（音分）· 滚轮缩放') :
+      key === 'vel' ? tr('roll.canvas.velHint', 'VEL · 力度曲线（1–127）· 96 = 默认') :
       key === 'effort' ? tr('roll.canvas.effortHint', '轻重 · 0 轻唱 / 100 自然 / 200 重唱') : tr('roll.canvas.dynHint', 'DYN · 音量包络（%）· 100 = 原始音量'), this.kbW + 6, top + 14);
     var step = Math.max(0.25, Math.pow(2, Math.ceil(Math.log(20 / this.pxBeat) / Math.LN2)));
     for (var b = Math.ceil(this.scrollBeat / step) * step; b <= this.xBeat(this.w); b += step) {
@@ -1656,9 +1659,10 @@
       if (!NSG.TUNING.hasPitch(n)) return;
       var from = Math.max(self.kbW, self.beatX(n.start)), to = Math.min(self.w, self.beatX(n.start + n.dur));
       if (to < from) return;
-      var points = key === 'effort' ? n.effortPoints : n.gainPoints;
+      var points = key === 'vel' ? n.velPoints : key === 'effort' ? n.effortPoints : n.gainPoints;
       drawLine(from, to, (points || []).map(function (p) { return n.start + p[0] * n.dur; }), function (b) {
         var u = (b - n.start) / n.dur;
+        if (key === 'vel') return NSG.TUNING.noteVel(n, u);
         return 100 * (key === 'effort' ? NSG.TUNING.envelopeAt(points, u) : NSG.TUNING.noteGain(n, u));
       }, self.sel[n.id] ? pal.velBarSel : pal.velBar);
     });
@@ -1675,8 +1679,12 @@
       if (!T.hasPitch(n) || n.start + n.dur <= lo || n.start >= hi) return;
       var from = Math.max(lo, n.start), to = Math.min(hi, n.start + n.dur);
       var u0 = (from - n.start) / n.dur, u1 = (to - n.start) / n.dur;
-      var replace = key === 'effort' ? T.replaceNoteEffortSpan : T.replaceNoteGainSpan;
-      replace(n, u0, u1, [[u0, erase ? 1 : valueAt(from) / 100], [u1, erase ? 1 : valueAt(to) / 100]], feather / n.dur);
+      if (key === 'vel') {
+        T.replaceNoteVelSpan(n, u0, u1, [[u0, erase ? 96 : valueAt(from)], [u1, erase ? 96 : valueAt(to)]], feather / n.dur);
+      } else {
+        var replace = key === 'effort' ? T.replaceNoteEffortSpan : T.replaceNoteGainSpan;
+        replace(n, u0, u1, [[u0, erase ? 1 : valueAt(from) / 100], [u1, erase ? 1 : valueAt(to) / 100]], feather / n.dur);
+      }
       if (this.drag && this.drag.touched) this.drag.touched[n.id] = n;
     }, this);
   };
@@ -1685,7 +1693,8 @@
     if (key === 'pitd') {
       if (all || !picked.length) this.pit = [];
       else list.forEach(function (n) { this.pit = T.replacePitSpan(this.pit, n.start, n.start + n.dur, []); }, this);
-    } else if (key === 'dyn') list.forEach(function (n) { delete n.gain; delete n.gainPoints; });
+    } else if (key === 'vel') list.forEach(function (n) { n.vel = 96; delete n.velPoints; });
+    else if (key === 'dyn') list.forEach(function (n) { delete n.gain; delete n.gainPoints; });
     else if (key === 'effort') list.forEach(function (n) { delete n.effortPoints; });
     this._emit();
   };
@@ -2094,7 +2103,7 @@
       }
 
       if (inVel) {
-        if (self.laneParam === 'pitd' || self.laneParam === 'dyn' || self.laneParam === 'effort') {
+        if (self.laneParam === 'vel' || self.laneParam === 'pitd' || self.laneParam === 'dyn' || self.laneParam === 'effort') {
           if (self.activeTrackVisible === false || (e.button !== 0 && e.button !== 2)) return;
           var laneVal = self._laneValue(p.y, self.laneParam), laneBeat = Math.max(0, beat);
           self.drag = { mode: 'paramBrush', key: self.laneParam, erase: e.button === 2 || !!e.shiftKey,
@@ -2324,7 +2333,8 @@
         self.pit = NSG.TUNING.fitPit(self.pit, 0.35);
       }
       if (wasParam && brushMoved && self.drag.key !== 'pitd') Object.keys(self.drag.touched).forEach(function (id) {
-        if (self.drag.key === 'effort') NSG.TUNING.fitNoteEffort(self.drag.touched[id]);
+        if (self.drag.key === 'vel') NSG.TUNING.fitNoteVel(self.drag.touched[id]);
+        else if (self.drag.key === 'effort') NSG.TUNING.fitNoteEffort(self.drag.touched[id]);
         else NSG.TUNING.fitNoteGain(self.drag.touched[id]);
       });
       self.drag = null;
@@ -2427,7 +2437,7 @@
 
   PianoRoll.prototype._hoverCursor = function (p) {
     if (p && p.y > this.h - this.velLane) return p.x < this.kbW ? 'pointer' :
-      this.laneParam === 'pitd' || this.laneParam === 'dyn' || this.laneParam === 'effort' ? 'crosshair' : 'ns-resize';
+      this.laneParam === 'vel' || this.laneParam === 'pitd' || this.laneParam === 'dyn' || this.laneParam === 'effort' ? 'crosshair' : 'ns-resize';
     if (this.tool !== 'select' || !p) return '';
     if (p.y < this.rulerH) return 'ew-resize';
     var gridH = this.gridBottom();

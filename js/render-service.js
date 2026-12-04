@@ -273,7 +273,7 @@
         var sortedNotes = notes.slice().sort(function (a, b) { return a.start - b.start; });
         var targetSet = new Set(targets);
         var balState = (startOpts.vel !== false && tCount && NSG.TUNING.prepareBalance)
-          ? NSG.TUNING.prepareBalance(sortedNotes, trScore, styleObj, targetSet, startOpts.hd, tr && tr.vocalEngine)
+          ? NSG.TUNING.prepareBalance(sortedNotes, trScore, styleObj, targetSet, startOpts.hd, tr && tr.vocalEngine, startOpts)
           : null;
         if (!balState || !balState.passes.length) {
           result = { done: true, count: tCount, notes: notes, pit: tr.pit || [] };
@@ -694,6 +694,7 @@
       var passOpt = {
         rawSource: !!baseOpt.rawSource,
         hd: passes[p].hd === true,
+        disableDryDyn: passes[p].disableDryDyn === true,
         modeBFricWaveguide: baseOpt.modeBFricWaveguide,
         modeBHighPolish: baseOpt.modeBHighPolish
       };

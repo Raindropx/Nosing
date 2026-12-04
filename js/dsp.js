@@ -2771,8 +2771,10 @@
         var evPl = ph.pl || (ph.t === 'N' ? (/^(m|my_ru)$/.test(phones[c2]) ? 'lab' : phones[c2] === 'ng' ? 'vel' : phones[c2] === 'ny' ? 'pal' : 'alv')
           : (ph.t === 'L' || ph.t === 'G') ? (/^w/.test(phones[c2]) ? 'lab' : /^(jj|j)/.test(phones[c2]) ? 'pal' : /^(r|rj)/.test(phones[c2]) ? 'ret' : 'alv')
           : ph.t === 'Q' ? 'glo' : '');
-        var noteVelNorm = !note._rest && !note._breath ?
-          NSG.TUNING.clamp(Number.isFinite(+note.vel) && note.vel != null ? +note.vel : 96, 1, 127) / 96 : 1;
+        var noteOnsetVel = !note._rest && !note._breath
+          ? (NSG.TUNING.noteVel ? NSG.TUNING.noteVel(note, 0) : NSG.TUNING.clamp(Number.isFinite(+note.vel) && note.vel != null ? +note.vel : 96, 1, 127))
+          : 96;
+        var noteVelNorm = noteOnsetVel / 96;
         for (var pe0 = phoneEv0; pe0 < ev.length; pe0++) {
           ev[pe0].pl = evPl;
           ev[pe0].noteVel = noteVelNorm;
@@ -3027,7 +3029,28 @@
     }
   }
 
-  function analyzeDryPhrases(notes, pit, timbre) {
+  function noteVelAt(note, u) {
+    if (!note || note._rest || note._breath) return 96;
+    if (NSG.TUNING && NSG.TUNING.noteVel) return NSG.TUNING.noteVel(note, u);
+    return NSG.TUNING.clamp(Number.isFinite(+note.vel) && note.vel != null ? +note.vel : 96, 1, 127);
+  }
+  function noteHasExplicitVel(note) {
+    if (!note || note._rest || note._breath) return false;
+    if (Array.isArray(note.velPoints) && note.velPoints.length) {
+      for (var i = 0; i < note.velPoints.length; i++) {
+        if (Math.abs(note.velPoints[i][1] - 96) >= 1.5) return true;
+      }
+    }
+    return Number.isFinite(+note.vel) && Math.abs(+note.vel - 96) >= 2;
+  }
+  // Sub-linear consonant noise scaling with VEL: soft singing still gently softens consonants,
+  // while boosting VEL to lift a quiet vowel does not make fricatives/stops blast out.
+  function consonantVelScale(velNorm) {
+    var v = Math.max(0.05, Number.isFinite(velNorm) ? velNorm : 1);
+    return v >= 1 ? Math.pow(v, 0.42) : Math.pow(v, 0.65);
+  }
+
+  function analyzeDryPhrases(notes, pit, timbre, disableDryDyn) {
     var cleanPit = (pit && pit.length) ? NSG.TUNING.pitPoints(pit) : null;
     var nLen = notes.length;
     var rawExpPitch = new Uint8Array(nLen);
@@ -3054,13 +3077,13 @@
       }
       rawExpPitch[i] = hasP ? 1 : 0;
 
-      var hasD = false;
-      if (Array.isArray(ni.gainPoints)) {
+      var hasD = !!disableDryDyn;
+      if (!hasD && Array.isArray(ni.gainPoints)) {
         for (var gi = 0; gi < ni.gainPoints.length; gi++) {
           if (Math.abs(ni.gainPoints[gi][1] - 1) > 0.015) { hasD = true; break; }
         }
       }
-      if (!hasD && Number.isFinite(+ni.vel) && Math.abs(+ni.vel - 96) >= 2) hasD = true;
+      if (!hasD && noteHasExplicitVel(ni)) hasD = true;
       if (!hasD && Array.isArray(ni.effortPoints) && ni.effortPoints.length > 0) hasD = true;
       rawExpDyn[i] = hasD ? 1 : 0;
 
@@ -3093,7 +3116,9 @@
       for (var k2 = first; k2 < end; k2++) {
         var nk = notes[k2];
         var expP = rawExpPitch[k2] || (phrHasPitch && Array.isArray(nk.pb) && nk.pb.length >= 2);
-        var expD = rawExpDyn[k2] || (phrHasDyn && Array.isArray(nk.gainPoints) && nk.gainPoints.length >= 2);
+        // Phrase-consistent dynamics: if any note in the phrase has explicit VEL/DYN/effort,
+        // disable automatic dryDyn across the whole phrase so notes landing near VEL 96 do not cliff-jump.
+        var expD = !!disableDryDyn || phrHasDyn || rawExpDyn[k2];
         var expV = rawExpVib[k2];
         var seedVal = (((k2 + 1) * 2654435761) ^ ((nk.pitch | 0) * 97531) ^ Math.round((nk.start || 0) * 1000)) >>> 0;
         var prnd = mulberry32(seedVal);
@@ -3364,7 +3389,7 @@
     vArr[idx] = decay * (v0 - w * c * dt);
   }
 
-  function scoreToControl(score, timbre, tm, lang, research, balanceAspiration, japaneseFriction, japaneseVoicedFriction, nasalRelease, aspAirMix, nasalTract, highVowelOpening, organicAmt, humanizeAmt, frameRange, articMorphAmt, autoExpressOpt) {
+  function scoreToControl(score, timbre, tm, lang, research, balanceAspiration, japaneseFriction, japaneseVoicedFriction, nasalRelease, aspAirMix, nasalTract, highVowelOpening, organicAmt, humanizeAmt, frameRange, articMorphAmt, autoExpressOpt, disableDryDynOpt) {
     var built = buildEvents(score, timbre, tm, lang, japaneseFriction, japaneseVoicedFriction, undefined, nasalRelease, nasalTract);
     var ev = built.ev, notes = built.notes;
     var pitchModel = NSG.TUNING.pitchModel(notes, built.pit, studioMode ? { tm: tm, consonantAware: true } : null);
@@ -3485,7 +3510,7 @@
       humCurRd = humBaseRd;
       humPassHz = (studioMode ? 305 : 310) * Math.pow(nasScHum, studioMode ? 0.85 : 0.78);
       markPhonationPhrases(notes, ev);
-      if (studioMode && autoExpress) analyzeDryPhrases(notes, built.pit, timbre);
+      if (studioMode && autoExpress) analyzeDryPhrases(notes, built.pit, timbre, !!disableDryDynOpt);
     }
     for (var fr = frStart; fr < frEnd; fr++) {
       var ctrlIdx = fr - frStart;
@@ -3604,16 +3629,14 @@
           // 送气在爆破后 3ms 起、到声带起振前 12ms 内淡出，与元音起音交叠而不留缝。
           tgtTn *= Math.min(1, Math.max(0, elapsed - 0.002) / 0.004) * Math.min(1, left / Math.min(0.012, length * 0.5));
           if (studioMode && !e.sonorant && e.fric > 0 && elapsed < 0.006) {
-            var evVelRel = (e.noteVel !== undefined && t < e.noteStart - 1e-6) ? e.noteVel : velocity;
             burstImp = elapsed < dt * 1.05 ? 1.0 : Math.exp(-(elapsed - dt) / 0.0018) * 0.65;
-            burstAmp = e.fric * evVelRel;
+            burstAmp = e.fric;
           }
         } else {
           tgtTn *= attack * release;
           if (studioMode && e.affricateBurst > 0 && elapsed < 0.008) {
-            var evVelAffr = (e.noteVel !== undefined && t < e.noteStart - 1e-6) ? e.noteVel : velocity;
             burstImp = elapsed < dt * 1.05 ? 1.0 : Math.exp(-(elapsed - dt) / 0.0024) * 0.55;
-            burstAmp = e.affricateBurst * evVelAffr;
+            burstAmp = e.affricateBurst;
             isAffrBurst = true;
           }
         }
@@ -4017,10 +4040,12 @@
         stVibActive = false;
       }
 
+      var activeU = active ? NSG.TUNING.clamp((tm.beatOf(t) - active.start) / Math.max(1e-6, active.dur), 0, 1) : 0;
+      var activeVelVal = voicedNote ? noteVelAt(active, activeU) : 96;
       var requestedEffort = voicedNote && active.effortPoints ? NSG.TUNING.envelopeAt(active.effortPoints, rel) - 1 : 0;
       sungEffort += (requestedEffort - sungEffort) * effortAlpha;
       if (Math.abs(sungEffort) < 1e-6 && !requestedEffort) sungEffort = 0;
-      var frameMixGain = active ? NSG.TUNING.noteGain(active, (tm.beatOf(t) - active.start) / Math.max(1e-6, active.dur)) : 1;
+      var frameMixGain = active ? NSG.TUNING.noteGain(active, activeU) : 1;
       var targetDynDb = 0;
       if (ex && ex.dryDyn) {
         var phrEl = Math.max(0, t - ex.pStartSec);
@@ -4113,7 +4138,7 @@
           tgtRd = humBaseRd - 0.65 * sungEffort + (studioMode ? postAspRdBoost : 0);
           humEndTaper = 1;
           humBreathBoost = 1;
-          var hVel = NSG.TUNING.clamp(Number.isFinite(+active.vel) && active.vel != null ? +active.vel : 96, 1, 127);
+          var hVel = activeVelVal;
           var hVelNorm = (hVel - 96) / 31; // -3..+1
           var hElapsed = Math.max(0, t - active._legato);
           var phraseElapsed = Math.max(0, t - active._phonationOnset);
@@ -4226,7 +4251,7 @@
       // A small, continuous attack/settling contour keeps sustained notes alive.
       var sourceTilt = 0;
       if (research && voicedNote) {
-        var noteVel = NSG.TUNING.clamp(Number.isFinite(+active.vel) && active.vel != null ? +active.vel : 96, 1, 127);
+        var noteVel = activeVelVal;
         var effortStart = humAmt > 0 ? active._legato : active._start;
         var elapsed = Math.max(0, t - effortStart);
         var span = Math.max(0.02, (humAmt > 0 ? active._chainEnd : active._end) - effortStart);
@@ -4314,8 +4339,7 @@
       // The historical/default value 96 retains the original synthesis level.
       // Keep the last note's gain during release; resetting at note-off makes
       // a quiet phrase's fading voice/noise jump back to full volume.
-      if (active) velocity = !active._rest && !active._breath ?
-        NSG.TUNING.clamp(Number.isFinite(+active.vel) && active.vel != null ? +active.vel : 96, 1, 127) / 96 : 1;
+      if (active) velocity = voicedNote ? activeVelVal / 96 : 1;
       if (active) mixGain = frameMixGain;
       var fbOut = copyPairs(cur);
       var fLim = SR * 0.48;
@@ -4405,14 +4429,18 @@
       var effBreathCtrl = studioMode ? Math.max(0.008 * keepColor, rawBreathCtrl) : (fid > 0 && !HD ? rawBreathCtrl * (1 - 0.85 * fid) : rawBreathCtrl);
       var rawNasalCtrl = typeof timbre.nasal === 'number' && isFinite(timbre.nasal) ? Math.max(0, timbre.nasal) : 0.4;
       var effNasalScale = studioMode ? Math.max(0.12 * keepColor, rawNasalCtrl) : rawNasalCtrl;
-      var outVel = (e && e.noteVel !== undefined && e.kind !== 'V' && t < e.noteStart - 1e-6) ? e.noteVel : velocity;
+      // Voiced amplitude (av) and ctrl.vel both track `velocity` so render-time velS
+      // smoothing never cross-scales the previous note's voiced tail with the next note's onset VEL.
+      // Consonant frication/aspiration/burst use the consonant's own note VEL with sub-linear scaling.
+      var rawConsVel = (e && e.noteVel !== undefined && e.kind !== 'V' && t < e.noteStart - 1e-6) ? e.noteVel : velocity;
+      var consVel = (e && e.kind === 'B') ? 1 : consonantVelScale(rawConsVel);
       ctrl[ctrlIdx] = {
         t: t, f0: f0, av: curAv * 0.92 * velocity * guard * orgTremolo * humTremolo * humEndTaper * humOnsetSwell,
         ah: (balanceAspiration ? effBreathCtrl * aspirationScale : effBreathCtrl * (0.5 + curAv * 0.5)) * orgAirMod * humBreathBoost,
         /* 必须逐帧复制：cur 是不断被改写的同一组数组，直接引用会让整首歌
            只用到最后一帧的声道形状（等于全程一个元音） */
         fb: fbOut,
-        fric: curFric * outVel, tn: curTn * outVel, fricF: fricFOut, fricB: fricBOut, vel: outVel,
+        fric: curFric * consVel, tn: curTn * consVel, fricF: fricFOut, fricB: fricBOut, vel: velocity,
         nasal: Math.min(1, curNasal * effNasalScale * 2.4),
         np: poleHz, nzf: curZ, nmix: curMix, mixGain: mixGain
       };
@@ -4421,7 +4449,7 @@
         ctrl[ctrlIdx].abduct = effAbd;
         ctrl[ctrlIdx].aspirationScale = aspirationScale;
         ctrl[ctrlIdx].burstImpulse = burstImp;
-        ctrl[ctrlIdx].burstAmp = burstAmp;
+        ctrl[ctrlIdx].burstAmp = burstAmp * consVel;
         ctrl[ctrlIdx].isAffricateBurst = isAffrBurst;
         // Keep the release spectrum while its noise envelope decays into the vowel.
         // Switching to broad frication at that boundary adds a second, high-frequency attack.
@@ -5626,7 +5654,7 @@
       !opt.rawSource && opt.modeBJapaneseFriction !== false,
       !opt.rawSource && opt.modeBJapaneseVoicedFriction !== false, nasalRelease, aspAirMix, nasalTract,
       openingAmt,
-      organicAmt, humanizeAmt, sliceRange, articMorphAmt, autoExpress);
+      organicAmt, humanizeAmt, sliceRange, articMorphAmt, autoExpress, !!opt.disableDryDyn);
     return {
       r0: r0, timbre: timbre, research: research, refine: refine, nasalRelease: nasalRelease, studio: studio,
       balanceAspiration: balanceAspiration, highStrength: highStrength, voicedHigh: voicedHigh, unifiedWideband: unifiedWideband,
@@ -5926,7 +5954,7 @@
         var wvNow = wc.vel > 0 ? wc.vel : 1;
         velSW = prevAmpW < 0.02 * velSW ? wvNow : velSW + (wvNow - velSW) * aVelS;
         var wvk = velSW / wvNow;
-        var wcAv = wc.av * wvk, wcAh = wc.ah || 0, wcFric = wc.fric * wvk, wcTn = (wc.tn || 0) * wvk;
+        var wcAv = wc.av * wvk, wcAh = wc.ah || 0, wcFric = wc.fric, wcTn = wc.tn || 0;
         var wfGain = 1;
         if (modeB && !rawSrc && (wcFric > 0 || (studio && wc.burstAmp > 0))) {
           var wfc = Math.round((wc.fricF || 5000) / 25) * 25, wbw = Math.round((wc.fricB || 1200) / 25) * 25;
@@ -5953,7 +5981,7 @@
           var wStSibMult = wRawFricHz >= 5000 ? 0.80 : wRawFricHz >= 3700 ? 1.35 : 1.18;
           wcFric *= wStSibMult / Math.max(1, wFricHz / wRawFricHz);
         } else if (studio && wc.isBreath) wcFric *= (wc.breathFricScale || 6.8);
-        var wBurstGain = (studio && wc.burstAmp > 0) ? wc.burstAmp * wvk * wfGain * fricTrim : 0;
+        var wBurstGain = (studio && wc.burstAmp > 0) ? wc.burstAmp * wfGain * fricTrim : 0;
         var wf0 = wc.f0 > 0 ? wc.f0 : 100;
         if (jrnd && !studio) wf0 *= 1 + jit * (jrnd() * 2 - 1);
         var wEffTilt = pitchTiltAt(timbre, wf0);
@@ -6204,7 +6232,7 @@
       // 否则从响亮音换到轻音后，新起音会带着前音的力度冒出一下。
       var quiet = prevAmp < 0.02 * velS;
       velS = quiet ? vNow : velS + (vNow - velS) * aVelS;
-      var vk = velS / vNow, cAv = c.av * vk, cAh = c.ah || 0, cFric = c.fric * vk, cTn = (c.tn || 0) * vk;
+      var vk = velS / vNow, cAv = c.av * vk, cAh = c.ah || 0, cFric = c.fric, cTn = c.tn || 0;
       var cTnLpHz = c.tnLpHz || 0;
       if (cTnLpHz > 0 && cTnLpHz !== lastTnLpHz) {
         tnSoftCoef = Math.exp(-2 * Math.PI * cTnLpHz / SR);
@@ -6239,7 +6267,7 @@
         cFric *= stSibMult / Math.max(1, frictionHz / rawFricHz);
       } else if (studio && c.isBreath) cFric *= (c.breathFricScale || 6.8);
       if (studio) {
-        var cBurstGain = c.burstAmp > 0 ? c.burstAmp * vk * frictionGain * fricTrim : 0;
+        var cBurstGain = c.burstAmp > 0 ? c.burstAmp * frictionGain * fricTrim : 0;
         var cBurst = c.burstImpulse || 0;
         if (cBurst > 0.7 && prevBurstImp <= 0.15) {
           shockEnv = 1.0;
